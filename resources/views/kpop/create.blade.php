@@ -9,7 +9,7 @@
 <body class="bg-pink-50 text-slate-800 font-sans min-h-screen py-10 px-4">
     <div class="max-w-3xl mx-auto bg-white p-8 rounded-2xl shadow border border-pink-200">
         <h1 class="text-2xl font-black text-rose-600 mb-1">Tambah Data K-Pop Baru</h1>
-        <p class="text-xs text-slate-500 mb-6">Masukkan informasi grup atau sub unit, daftar member/artis, serta album SM Entertainment.</p>
+        <p class="text-xs text-slate-500 mb-6">Masukkan informasi grup, sub unit, atau solois, daftar member/artis, serta album SM Entertainment.</p>
 
         @if ($errors->any())
             <div class="bg-red-50 border border-red-200 text-red-600 p-3 rounded-xl text-xs space-y-1 mb-6">
@@ -22,33 +22,55 @@
         <form action="{{ route('kpop.store') }}" method="POST" enctype="multipart/form-data" class="space-y-8">
             @csrf
 
-            <!-- 1. INFORMASI GRUP / SUB UNIT -->
+            <!-- 1. INFORMASI GRUP / SUB UNIT / SOLO -->
             <div class="space-y-4">
-                <h2 class="text-sm font-bold text-slate-700 uppercase tracking-wider border-b pb-2">Informasi Grup / Sub Unit</h2>
+                <h2 class="text-sm font-bold text-slate-700 uppercase tracking-wider border-b pb-2">Informasi Grup / Sub Unit / Solo</h2>
 
                 @php
-                    $isSubUnitVal = (int) old('is_sub_unit', request('type') === 'sub-unit' ? 1 : 0);
+                    $defaultCategory = old('category');
+                    if (!$defaultCategory) {
+                        if (request('type') === 'sub-unit' || (int) old('is_sub_unit') === 1) {
+                            $defaultCategory = 'sub-unit';
+                        } elseif (request('type') === 'solo') {
+                            $defaultCategory = 'solo';
+                        } else {
+                            $defaultCategory = 'group';
+                        }
+                    }
+
+                    $isSubUnitVal = $defaultCategory === 'sub-unit' ? 1 : 0;
+                    $isSoloCategory = $defaultCategory === 'solo';
                     $genPresets = ['Gen 1', 'Gen 2', 'Gen 3', 'Gen 4', 'Gen 5'];
                     $statusPresets = ['Masih Aktif', 'Bubar', 'Keluar Agensi'];
                 @endphp
+
+                <input type="hidden" id="categoryInput" name="category" value="{{ $defaultCategory }}">
+                <input type="hidden" id="isSubUnitInput" name="is_sub_unit" value="{{ $isSubUnitVal }}">
 
                 <div>
                     <label class="block text-xs font-bold text-slate-600 mb-1">Kategori</label>
                     <div class="flex flex-wrap items-center gap-3">
                         <label class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-pink-200 bg-pink-50/40 text-xs font-bold text-slate-700 cursor-pointer">
-                            <input type="radio" name="is_sub_unit" value="0" {{ $isSubUnitVal === 0 ? 'checked' : '' }} class="accent-rose-500">
+                            <input type="radio" name="category_radio" value="group" {{ $defaultCategory === 'group' ? 'checked' : '' }} onchange="applyCategoryMode('group')" class="accent-rose-500">
                             <span>Grup</span>
                         </label>
                         <label class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-pink-200 bg-pink-50/40 text-xs font-bold text-slate-700 cursor-pointer">
-                            <input type="radio" name="is_sub_unit" value="1" {{ $isSubUnitVal === 1 ? 'checked' : '' }} class="accent-rose-500">
+                            <input type="radio" name="category_radio" value="sub-unit" {{ $defaultCategory === 'sub-unit' ? 'checked' : '' }} onchange="applyCategoryMode('sub-unit')" class="accent-rose-500">
                             <span>Sub Unit</span>
+                        </label>
+                        <label class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-pink-200 bg-pink-50/40 text-xs font-bold text-slate-700 cursor-pointer">
+                            <input type="radio" name="category_radio" value="solo" {{ $defaultCategory === 'solo' ? 'checked' : '' }} onchange="applyCategoryMode('solo')" class="accent-rose-500">
+                            <span>Solo</span>
                         </label>
                     </div>
                 </div>
 
                 <div>
-                    <label class="block text-xs font-bold text-slate-600 mb-1">Nama Grup / Sub Unit</label>
-                    <input type="text" name="name" value="{{ old('name') }}" required placeholder="Contoh: NCT 127 atau NCT DOJAEJUNG"
+                    <label id="nameLabel" class="block text-xs font-bold text-slate-600 mb-1">
+                        {{ $isSoloCategory ? 'Nama Artis Solo / Proyek Solo' : 'Nama Grup / Sub Unit' }}
+                    </label>
+                    <input type="text" id="nameInput" name="name" value="{{ old('name') }}" required
+                        placeholder="{{ $isSoloCategory ? 'Contoh: Taeyeon atau Haechan' : 'Contoh: NCT 127 atau NCT DOJAEJUNG' }}"
                         class="w-full px-4 py-2 rounded-xl border border-pink-200 focus:outline-none focus:border-rose-500 text-sm">
                 </div>
 
@@ -129,7 +151,9 @@
             <!-- 2. DAFTAR MEMBER / ARTIS -->
             <div class="space-y-4">
                 <div class="flex items-center justify-between border-b pb-2">
-                    <h2 class="text-sm font-bold text-slate-700 uppercase tracking-wider">Daftar Member / Artis</h2>
+                    <h2 id="membersSectionTitle" class="text-sm font-bold text-slate-700 uppercase tracking-wider">
+                        {{ $isSoloCategory ? 'Data Artis Solo' : 'Daftar Member / Artis' }}
+                    </h2>
                     <button type="button" id="add-create-member-btn"
                         class="px-3 py-1.5 bg-pink-100 text-rose-600 hover:bg-pink-200 font-semibold rounded-xl text-xs transition cursor-pointer">
                         + Tambah Member
@@ -147,15 +171,22 @@
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
-                                <label class="block text-xs font-bold text-slate-600 mb-1">Nama Panggung Member 1</label>
+                                <label class="create-stage-label block text-xs font-bold text-slate-600 mb-1">Nama Panggung Member 1</label>
                                 <input type="text" name="artists[0][stage_name]" placeholder="Contoh: Karina"
                                     class="w-full px-4 py-2 rounded-xl border border-pink-200 bg-white focus:outline-none focus:border-rose-500 text-sm">
                             </div>
                             <div>
                                 <label class="block text-xs font-bold text-slate-600 mb-1">Posisi / Peran</label>
-                                <input type="text" name="artists[0][position]" placeholder="Contoh: Leader, Main Dancer"
+                                <input type="text" name="artists[0][position]" placeholder="Contoh: Leader, Main Dancer, Soloist"
                                     class="w-full px-4 py-2 rounded-xl border border-pink-200 bg-white focus:outline-none focus:border-rose-500 text-sm">
                             </div>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                            <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                                <input type="checkbox" name="artists[0][is_solo]" value="1" {{ $isSoloCategory ? 'checked' : '' }}
+                                    class="create-solo-checkbox accent-rose-500 rounded">
+                                <span>Tandai sebagai Solo</span>
+                            </label>
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-600 mb-1">Foto Member (Upload File) <span class="text-slate-400 font-normal">(Opsional)</span></label>
@@ -227,6 +258,38 @@
     </datalist>
 
     <script>
+        function getCurrentCategory() {
+            const checked = document.querySelector('input[name="category_radio"]:checked');
+            return checked ? checked.value : (document.getElementById('categoryInput')?.value || 'group');
+        }
+
+        function applyCategoryMode(category) {
+            const catInput = document.getElementById('categoryInput');
+            const subUnitInput = document.getElementById('isSubUnitInput');
+            const nameLabel = document.getElementById('nameLabel');
+            const nameInput = document.getElementById('nameInput');
+            const membersSectionTitle = document.getElementById('membersSectionTitle');
+
+            if (catInput) catInput.value = category;
+            if (subUnitInput) subUnitInput.value = category === 'sub-unit' ? '1' : '0';
+
+            if (category === 'solo') {
+                if (nameLabel) nameLabel.textContent = 'Nama Artis Solo / Proyek Solo';
+                if (nameInput) nameInput.placeholder = 'Contoh: Taeyeon atau Haechan';
+                if (membersSectionTitle) membersSectionTitle.textContent = 'Data Artis Solo';
+
+                document.querySelectorAll('.create-solo-checkbox').forEach(cb => {
+                    cb.checked = true;
+                });
+            } else {
+                if (nameLabel) nameLabel.textContent = 'Nama Grup / Sub Unit';
+                if (nameInput) nameInput.placeholder = 'Contoh: NCT 127 atau NCT DOJAEJUNG';
+                if (membersSectionTitle) membersSectionTitle.textContent = 'Daftar Member / Artis';
+            }
+
+            refreshCreateMembers();
+        }
+
         function setCreateGenerationValue(val) {
             const input = document.getElementById('createGenerationInput');
             if (input) {
@@ -263,40 +326,60 @@
         let createAlbumIdx = 1;
 
         function refreshCreateMembers() {
+            const isSoloMode = getCurrentCategory() === 'solo';
             const items = createMembersContainer.querySelectorAll('.create-member-item');
+
             items.forEach((item, idx) => {
                 const label = item.querySelector('.create-member-label');
+                const stageLabel = item.querySelector('.create-stage-label');
                 const stageInput = item.querySelector('input[name*="[stage_name]"]');
                 const posInput = item.querySelector('input[name*="[position]"]');
+                const soloCheckbox = item.querySelector('.create-solo-checkbox');
                 const fileInput = item.querySelector('input[type="file"]');
 
-                if (label) label.textContent = `Member ${idx + 1}`;
+                if (label) {
+                    label.textContent = isSoloMode ? `Artis Solo ${idx + 1}` : `Member ${idx + 1}`;
+                }
+                if (stageLabel) {
+                    stageLabel.textContent = isSoloMode ? `Nama Panggung Solo ${idx + 1}` : `Nama Panggung Member ${idx + 1}`;
+                }
                 if (stageInput) stageInput.name = `artists[${idx}][stage_name]`;
                 if (posInput) posInput.name = `artists[${idx}][position]`;
+                if (soloCheckbox) {
+                    soloCheckbox.name = `artists[${idx}][is_solo]`;
+                    if (isSoloMode) soloCheckbox.checked = true;
+                }
                 if (fileInput) fileInput.name = `artists[${idx}][photo_file]`;
             });
         }
 
         document.getElementById('add-create-member-btn').addEventListener('click', function () {
             const idx = createMemberIdx++;
+            const isSoloMode = getCurrentCategory() === 'solo';
             const num = createMembersContainer.querySelectorAll('.create-member-item').length + 1;
 
             const card = document.createElement('div');
             card.className = 'create-member-item p-4 bg-pink-50/50 rounded-2xl border border-pink-100 space-y-3';
             card.innerHTML = `
                 <div class="flex items-center justify-between">
-                    <p class="create-member-label text-xs font-bold text-rose-600">Member ${num}</p>
+                    <p class="create-member-label text-xs font-bold text-rose-600">${isSoloMode ? `Artis Solo ${num}` : `Member ${num}`}</p>
                     <button type="button" onclick="removeCreateMember(this)" class="text-xs font-semibold text-rose-500 hover:text-rose-700 cursor-pointer">Hapus</button>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-xs font-bold text-slate-600 mb-1">Nama Panggung Member ${num}</label>
+                        <label class="create-stage-label block text-xs font-bold text-slate-600 mb-1">${isSoloMode ? `Nama Panggung Solo ${num}` : `Nama Panggung Member ${num}`}</label>
                         <input type="text" name="artists[${idx}][stage_name]" placeholder="Contoh: Winter" class="w-full px-4 py-2 rounded-xl border border-pink-200 bg-white focus:outline-none focus:border-rose-500 text-sm">
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">Posisi / Peran</label>
                         <input type="text" name="artists[${idx}][position]" placeholder="Contoh: Main Vocalist" class="w-full px-4 py-2 rounded-xl border border-pink-200 bg-white focus:outline-none focus:border-rose-500 text-sm">
                     </div>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                        <input type="checkbox" name="artists[${idx}][is_solo]" value="1" ${isSoloMode ? 'checked' : ''} class="create-solo-checkbox accent-rose-500 rounded">
+                        <span>Tandai sebagai Solo</span>
+                    </label>
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-600 mb-1">Foto Member (Upload File) <span class="text-slate-400 font-normal">(Opsional)</span></label>
@@ -311,7 +394,10 @@
         function removeCreateMember(button) {
             const items = createMembersContainer.querySelectorAll('.create-member-item');
             if (items.length <= 1) {
-                button.closest('.create-member-item').querySelectorAll('input').forEach(i => i.value = '');
+                button.closest('.create-member-item').querySelectorAll('input').forEach(i => {
+                    if (i.type === 'checkbox') i.checked = getCurrentCategory() === 'solo';
+                    else i.value = '';
+                });
                 return;
             }
             button.closest('.create-member-item').remove();

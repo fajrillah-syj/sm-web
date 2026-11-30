@@ -6,45 +6,86 @@
     <title>Login - SM Entertainment Database</title>
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-pink-50 text-slate-800 font-sans min-h-screen flex items-center justify-center px-4">
-    <div class="max-w-md w-full bg-white p-8 rounded-2xl shadow border border-pink-200">
-        <div class="text-center mb-8">
+<body class="bg-pink-50 text-slate-800 font-sans min-h-screen flex items-center justify-center p-4">
+
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-lg border border-pink-200 p-8 space-y-6">
+
+        <div class="text-center space-y-1.5">
             <h1 class="text-2xl font-black text-rose-600">SM Entertainment</h1>
-            <p class="text-xs text-slate-500 mt-1">Please login to manage database</p>
+            <p class="text-xs text-slate-500">Isi nama akun, email, dan password bebas untuk masuk ke dashboard.</p>
         </div>
 
-        @if(session('success'))
-            <div class="mb-4 bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-xl text-xs">
-                {{ session('success') }}
+        @if ($errors->any())
+            <div class="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-xl text-xs space-y-1">
+                @foreach ($errors->all() as $error)
+                    <p>&bull; {{ $error }}</p>
+                @endforeach
             </div>
         @endif
 
-        @if($errors->any())
-            <div class="mb-4 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-xl text-xs">
-                {{ $errors->first() }}
-            </div>
-        @endif
-
-        <form method="POST" action="{{ route('login.process') }}" class="space-y-5">
+        <form method="POST" action="{{ route('login') }}" class="space-y-4">
             @csrf
+
             <div>
-                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Email</label>
-                <input type="email" name="email" value="{{ old('email') }}" required autofocus
-                    class="w-full px-4 py-2.5 rounded-xl border border-pink-200 focus:outline-none focus:border-rose-500 text-sm bg-pink-50/30"
-                    placeholder="admin@sm.com">
+                <label for="login_name" class="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    Nama Akun
+                </label>
+                <input id="login_name"
+                       type="text"
+                       name="name"
+                       value="{{ old('name') }}"
+                       required
+                       autofocus
+                       placeholder="Contoh: fajr"
+                       class="w-full px-4 py-2.5 rounded-xl border border-pink-200 focus:outline-none focus:border-rose-500 text-sm">
             </div>
 
             <div>
-                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Password</label>
-                <input type="password" name="password" required
-                    class="w-full px-4 py-2.5 rounded-xl border border-pink-200 focus:outline-none focus:border-rose-500 text-sm bg-pink-50/30"
-                    placeholder="••••••••">
+                <label for="login_email" class="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    Email
+                </label>
+                <input id="login_email"
+                       type="email"
+                       name="email"
+                       value="{{ old('email') }}"
+                       required
+                       placeholder="Contoh: user@sm.com"
+                       class="w-full px-4 py-2.5 rounded-xl border border-pink-200 focus:outline-none focus:border-rose-500 text-sm">
             </div>
 
-            <button type="submit" class="w-full bg-rose-500 text-white font-semibold py-2.5 rounded-xl text-sm hover:bg-rose-600 shadow transition">
-                Login
+            <div>
+                <label for="login_password" class="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    Password
+                </label>
+                <div class="relative">
+                    <input id="login_password"
+                           type="password"
+                           name="password"
+                           required
+                           placeholder="Masukkan password apa saja"
+                           class="w-full pl-4 pr-12 py-2.5 rounded-xl border border-pink-200 focus:outline-none focus:border-rose-500 text-sm">
+                    <button type="button"
+                            onclick="toggleLoginPassword()"
+                            class="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-rose-500 hover:text-rose-700 cursor-pointer">
+                        Lihat
+                    </button>
+                </div>
+            </div>
+
+            <button type="submit"
+                    class="w-full py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-sm shadow cursor-pointer transition">
+                Masuk ke Dashboard
             </button>
         </form>
+
     </div>
+
+    <script>
+        function toggleLoginPassword() {
+            const input = document.getElementById('login_password');
+            if (!input) return;
+            input.type = input.type === 'password' ? 'text' : 'password';
+        }
+    </script>
 </body>
 </html>

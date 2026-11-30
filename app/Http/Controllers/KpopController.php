@@ -10,12 +10,16 @@ use Illuminate\Http\Request;
 
 class KpopController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         $agencies = Agency::with('groups.artists', 'groups.albums')->get();
         $users = User::all();
+        $soloArtists = Artist::with('group.agency', 'group.albums')
+            ->where('is_solo', true)
+            ->get();
+        $filter = $request->get('filter', 'all');
 
-        return view('kpop.index', compact('agencies', 'users'));
+        return view('kpop.index', compact('agencies', 'users', 'soloArtists', 'filter'));
     }
 
     public function create()
@@ -75,6 +79,7 @@ class KpopController extends Controller
                         'stage_name' => $artistData['stage_name'],
                         'birth_name' => $artistData['birth_name'] ?? $artistData['stage_name'],
                         'position' => $artistData['position'] ?? 'Member',
+                        'is_solo' => !empty($artistData['is_solo']),
                         'photo' => $artistPhoto,
                     ]);
                 }
@@ -118,6 +123,7 @@ class KpopController extends Controller
             'stage_name' => 'required|string|max:255',
             'birth_name' => 'nullable|string|max:255',
             'position' => 'nullable|string|max:255',
+            'is_solo' => 'nullable|boolean',
             'participation_areas' => 'nullable|array',
             'participation_areas.*' => 'string|max:100',
             'participation' => 'nullable|string',
@@ -154,6 +160,7 @@ class KpopController extends Controller
             'stage_name' => $request->stage_name,
             'birth_name' => $request->birth_name ?: $request->stage_name,
             'position' => $request->position ?: 'Member',
+            'is_solo' => $request->has('is_solo') ? $request->boolean('is_solo') : (bool) $artist->is_solo,
             'participation' => $combinedParticipation !== '' ? $combinedParticipation : null,
             'photo' => $photoPath,
         ]);
@@ -230,6 +237,9 @@ class KpopController extends Controller
                     'stage_name' => $artistData['stage_name'],
                     'birth_name' => $artistData['birth_name'] ?? ($oldArtist->birth_name ?? $artistData['stage_name']),
                     'position' => $artistData['position'] ?? 'Member',
+                    'is_solo' => array_key_exists('is_solo', $artistData)
+                        ? filter_var($artistData['is_solo'], FILTER_VALIDATE_BOOLEAN)
+                        : ($oldArtist ? (bool) $oldArtist->is_solo : false),
                     'participation' => $oldArtist->participation ?? null,
                     'photo' => $artistPhoto,
                 ];

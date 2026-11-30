@@ -8,7 +8,15 @@ class Artist extends Model
 {
     protected $guarded = ['id'];
 
-    public function group() {
+    protected function casts(): array
+    {
+        return [
+            'is_solo' => 'boolean',
+        ];
+    }
+
+    public function group()
+    {
         return $this->belongsTo(Group::class);
     }
 }

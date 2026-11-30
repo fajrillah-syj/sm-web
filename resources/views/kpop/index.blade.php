@@ -7,7 +7,37 @@
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-pink-50 text-slate-800 font-sans min-h-screen py-10 px-4">
+    @if(session('success'))
+        <div id="kpopSuccessPopup"
+             class="fixed top-5 right-5 z-50 flex items-center gap-3 bg-white border border-pink-200 border-l-4 border-l-rose-500 rounded-2xl shadow-xl px-4 py-3 text-xs font-bold text-slate-800">
+            <span class="w-6 h-6 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">&#10003;</span>
+            <span>{{ session('success') }}</span>
+            <button type="button"
+                    onclick="document.getElementById('kpopSuccessPopup')?.remove()"
+                    class="text-slate-400 hover:text-rose-600 text-sm font-bold ml-1 cursor-pointer">
+                &times;
+            </button>
+        </div>
+        <script>
+            setTimeout(() => {
+                document.getElementById('kpopSuccessPopup')?.remove();
+            }, 4000);
+        </script>
+    @endif
+
     @php
+        // Isi URL foto jika masih kosong / belum ada fotonya (kunci pakai huruf kecil tanpa spasi/tanda hubung)
+        $manualArtistPhotos = [
+            // 'taeyong' => 'https://...',
+            // 'johnny' => 'https://...',
+            // 'yuta' => 'https://...',
+            // 'doyoung' => 'https://...',
+            // 'jaehyun' => 'https://...',
+            // 'jungwoo' => 'https://...',
+            // 'kangin' => 'https://...',
+            // 'sungmin' => 'https://...',
+        ];
+
         $getGenerationLabel = function ($group) {
             if (!empty($group->generation)) {
                 return trim((string) $group->generation);
@@ -46,6 +76,123 @@
             return 'bg-emerald-100 text-emerald-700';
         };
 
+        $isSoloEntry = function ($item) {
+            $hasSoloArtist = $item->artists->contains(fn($a) => (bool) ($a->is_solo ?? false));
+            $allSoloArtist = $item->artists->isNotEmpty() && $item->artists->every(fn($a) => (bool) ($a->is_solo ?? false));
+            return !($item->is_sub_unit ?? false) && ($allSoloArtist || ($item->artists->count() === 1 && $hasSoloArtist));
+        };
+
+        $normalizeArtistName = function ($name) {
+            $clean = strtolower(trim((string) ($name ?? '')));
+            return preg_replace('/[^a-z0-9]+/', '', $clean) ?? '';
+        };
+
+        // Indeks semua file gambar di dalam public/ berdasarkan nama file (basename)
+        $publicFilesByBasename = [];
+        $publicBaseDir = realpath(public_path()) ?: public_path();
+        $allowedImgExt = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'];
+        if (is_dir($publicBaseDir)) {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($publicBaseDir, \FilesystemIterator::SKIP_DOTS)
+            );
+            foreach ($iterator as $fileInfo) {
+                if (!$fileInfo->isFile()) {
+                    continue;
+                }
+                $ext = strtolower($fileInfo->getExtension());
+                if (!in_array($ext, $allowedImgExt, true)) {
+                    continue;
+                }
+                $relPath = str_replace('\\', '/', substr($fileInfo->getPathname(), strlen($publicBaseDir)));
+                $relPath = ltrim($relPath, '/');
+                $baseKey = strtolower($fileInfo->getFilename());
+                if (!isset($publicFilesByBasename[$baseKey])) {
+                    $publicFilesByBasename[$baseKey] = $relPath;
+                }
+            }
+        }
+
+        $resolvePhotoUrl = function ($rawPhoto) use ($publicBaseDir, $publicFilesByBasename) {
+            $val = trim((string) ($rawPhoto ?? ''));
+            if ($val === '' || str_contains(strtolower($val), 'ui-avatars.com')) {
+                return null;
+            }
+            if (str_starts_with($val, 'data:image')) {
+                return $val;
+            }
+
+            if (str_starts_with($val, 'http://') || str_starts_with($val, 'https://')) {
+                $parsedPath = parse_url($val, PHP_URL_PATH);
+                if (!empty($parsedPath)) {
+                    $relFromUrl = ltrim($parsedPath, '/');
+                    $fullFromUrl = $publicBaseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relFromUrl);
+                    if (is_file($fullFromUrl)) {
+                        return asset($relFromUrl) . '?v=' . @filemtime($fullFromUrl);
+                    }
+                    $baseKey = strtolower(basename($relFromUrl));
+                    if ($baseKey !== '' && isset($publicFilesByBasename[$baseKey])) {
+                        $foundRel = $publicFilesByBasename[$baseKey];
+                        $fullFound = $publicBaseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $foundRel);
+                        return asset($foundRel) . '?v=' . @filemtime($fullFound);
+                    }
+                }
+                return $val;
+            }
+
+            $trimmed = ltrim($val, '/');
+            $candidates = [
+                $trimmed,
+                !str_starts_with($trimmed, 'storage/') ? 'storage/' . $trimmed : null,
+                !str_starts_with($trimmed, 'uploads/') ? 'uploads/' . $trimmed : null,
+            ];
+
+            foreach ($candidates as $cand) {
+                if (!$cand) {
+                    continue;
+                }
+                $fullCand = $publicBaseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $cand);
+                if (is_file($fullCand)) {
+                    return asset($cand) . '?v=' . @filemtime($fullCand);
+                }
+            }
+
+            $baseKey = strtolower(basename($trimmed));
+            if ($baseKey !== '' && isset($publicFilesByBasename[$baseKey])) {
+                $foundRel = $publicFilesByBasename[$baseKey];
+                $fullFound = $publicBaseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $foundRel);
+                return asset($foundRel) . '?v=' . @filemtime($fullFound);
+            }
+
+            return null;
+        };
+
+        $extractRawArtistPhoto = function ($artist) use ($resolvePhotoUrl) {
+            if (!is_object($artist)) {
+                return null;
+            }
+            $fields = ['photo', 'photo_url', 'image', 'image_url', 'avatar', 'avatar_url', 'picture', 'thumbnail'];
+            foreach ($fields as $field) {
+                $val = $artist->{$field} ?? null;
+                if (is_string($val) && trim($val) !== '') {
+                    $resolved = $resolvePhotoUrl($val);
+                    if ($resolved) {
+                        return $resolved;
+                    }
+                }
+            }
+            if (method_exists($artist, 'getAttributes')) {
+                foreach ($artist->getAttributes() as $key => $val) {
+                    if (is_string($val) && trim($val) !== '' && (str_contains($key, 'photo') || str_contains($key, 'image') || str_contains($key, 'avatar'))) {
+                        $resolved = $resolvePhotoUrl($val);
+                        if ($resolved) {
+                            return $resolved;
+                        }
+                    }
+                }
+            }
+            return null;
+        };
+
         $allSortedEntries = $agencies->flatMap(function ($agency) use ($getGenerationLabel, $getStatusBadgeStyle) {
             return $agency->groups->map(function ($group) use ($agency, $getGenerationLabel, $getStatusBadgeStyle) {
                 $group->agency_name = $agency->name ?? 'SM Entertainment';
@@ -58,45 +205,301 @@
             });
         })->sortBy('debut_timestamp')->values();
 
-        $sortedGroups = $allSortedEntries->filter(fn($item) => !$item->is_sub_unit_flag)->values();
-        $sortedSubUnits = $allSortedEntries->filter(fn($item) => $item->is_sub_unit_flag)->values();
+        // Kumpulkan foto yang valid berdasarkan nama artis (exact, normalized, dan manual)
+        $photoByExactName = [];
+        $photoByNormalizedName = [];
 
-        $allArtists = $allSortedEntries->flatMap(function ($group) {
-            return $group->artists->map(function ($artist) use ($group) {
-                $artist->group_name = $group->name;
-                $artist->group_id = $group->id;
-                $artist->agency_name = $group->agency_name;
-                $artist->generation_label = $group->generation_label;
-                $artist->status_label = $group->status_label;
-                $artist->is_sub_unit_flag = $group->is_sub_unit_flag;
-                return $artist;
+        foreach ($manualArtistPhotos as $mKey => $mUrl) {
+            $resolvedManual = $resolvePhotoUrl($mUrl);
+            if ($resolvedManual) {
+                $cleanMKey = $normalizeArtistName($mKey);
+                if ($cleanMKey !== '') {
+                    $photoByNormalizedName[$cleanMKey] = $resolvedManual;
+                }
+            }
+        }
+
+        foreach ($allSortedEntries as $grp) {
+            foreach ($grp->artists as $art) {
+                $resolved = $extractRawArtistPhoto($art);
+                if (!$resolved) {
+                    continue;
+                }
+                foreach ([$art->stage_name ?? null, $art->name ?? null] as $rawName) {
+                    $exactKey = strtolower(trim((string) $rawName));
+                    $normKey = $normalizeArtistName($rawName);
+                    if ($exactKey !== '' && !isset($photoByExactName[$exactKey])) {
+                        $photoByExactName[$exactKey] = $resolved;
+                    }
+                    if ($normKey !== '' && !isset($photoByNormalizedName[$normKey])) {
+                        $photoByNormalizedName[$normKey] = $resolved;
+                    }
+                }
+            }
+        }
+
+        $getArtistPhoto = function ($artist, $fallbackUrl = null) use (
+            $extractRawArtistPhoto,
+            $normalizeArtistName,
+            $photoByExactName,
+            $photoByNormalizedName
+        ) {
+            $direct = $extractRawArtistPhoto($artist);
+            if ($direct) {
+                return $direct;
+            }
+
+            foreach ([$artist->stage_name ?? null, $artist->name ?? null] as $rawName) {
+                $exactKey = strtolower(trim((string) $rawName));
+                if ($exactKey !== '' && isset($photoByExactName[$exactKey])) {
+                    return $photoByExactName[$exactKey];
+                }
+            }
+
+            foreach ([$artist->stage_name ?? null, $artist->name ?? null] as $rawName) {
+                $normKey = $normalizeArtistName($rawName);
+                if ($normKey !== '' && isset($photoByNormalizedName[$normKey])) {
+                    return $photoByNormalizedName[$normKey];
+                }
+            }
+
+            if ($fallbackUrl) {
+                return $fallbackUrl;
+            }
+            $label = $artist->stage_name ?? ($artist->name ?? 'Artis');
+            return 'https://ui-avatars.com/api/?name=' . urlencode($label) . '&background=fce7f3&color=e11d48&size=200';
+        };
+
+        $getEntityPhoto = function ($entity) use ($resolvePhotoUrl) {
+            $resolved = $resolvePhotoUrl($entity->photo ?? null);
+            if ($resolved) {
+                return $resolved;
+            }
+            $raw = trim((string) ($entity->photo ?? ''));
+            return $raw !== '' ? $raw : 'https://ui-avatars.com/api/?name=' . urlencode($entity->name ?? 'SM') . '&background=fce7f3&color=e11d48&size=200';
+        };
+
+        $sortedGroups = $allSortedEntries->filter(fn($item) => !$item->is_sub_unit_flag && !$isSoloEntry($item))->values();
+        $sortedSubUnits = $allSortedEntries->filter(fn($item) => $item->is_sub_unit_flag)->values();
+        $sortedSolos = $allSortedEntries->filter(fn($item) => $isSoloEntry($item))->values();
+
+        // Semua kemunculan artis (tetap dipakai untuk pencocokan bias & deduplikasi)
+        $allArtistOccurrences = $allSortedEntries->flatMap(function ($group) use ($isSoloEntry, $getArtistPhoto, $extractRawArtistPhoto) {
+            $entryIsSolo = $isSoloEntry($group);
+            return $group->artists->map(function ($artist) use ($group, $entryIsSolo, $getArtistPhoto, $extractRawArtistPhoto) {
+                $occ = new \stdClass();
+                $occ->id = $artist->id ?? null;
+                $occ->name = $artist->name ?? null;
+                $occ->stage_name = $artist->stage_name ?? ($artist->name ?? 'Artis');
+                $occ->birth_name = $artist->birth_name ?? $occ->stage_name;
+                $occ->position = $artist->position ?? 'Member';
+                $occ->photo = $artist->photo ?? null;
+                $occ->is_solo = (bool) ($artist->is_solo ?? false);
+                $occ->group_name = $group->name;
+                $occ->group_id = $group->id;
+                $occ->agency_name = $group->agency_name;
+                $occ->generation_label = $group->generation_label;
+                $occ->status_label = $group->status_label;
+                $occ->is_sub_unit_flag = $group->is_sub_unit_flag;
+                $occ->is_solo_flag = (bool) ($artist->is_solo ?? false) || $entryIsSolo;
+                $occ->has_valid_direct_photo = $extractRawArtistPhoto($artist) !== null;
+                $occ->resolved_photo = $getArtistPhoto($artist);
+                return $occ;
             });
         });
+
+        // Deduplikasi daftar artis untuk tab Artis: 1 nama = 1 kartu artis
+        $uniqueArtistsMap = [];
+        foreach ($allArtistOccurrences as $occ) {
+            $displayName = trim((string) ($occ->stage_name ?? $occ->name ?? 'Artis'));
+            $dedupKey = $normalizeArtistName($displayName);
+            if ($dedupKey === '') {
+                $dedupKey = 'artist_' . ($occ->id ?? spl_object_id($occ));
+            }
+
+            $occHasPhoto = (bool) $occ->has_valid_direct_photo;
+
+            if (!isset($uniqueArtistsMap[$dedupKey])) {
+                $item = new \stdClass();
+                $item->id = $occ->id;
+                $item->name = $occ->name;
+                $item->stage_name = $displayName;
+                $item->birth_name = $occ->birth_name;
+                $item->position = $occ->position;
+                $item->photo = $occ->photo;
+                $item->resolved_photo = $occ->resolved_photo;
+                $item->group_name = $occ->group_name;
+                $item->agency_name = $occ->agency_name;
+                $item->generation_label = $occ->generation_label;
+                $item->status_label = $occ->status_label;
+                $item->is_solo_flag = $occ->is_solo_flag;
+                $item->all_groups = [$occ->group_name];
+                $item->all_positions = array_values(array_filter([trim((string) ($occ->position ?? ''))]));
+                $item->has_solo_any = (bool) $occ->is_solo_flag;
+                $item->has_own_photo = $occHasPhoto;
+                $uniqueArtistsMap[$dedupKey] = $item;
+            } else {
+                $existing = $uniqueArtistsMap[$dedupKey];
+                if (!in_array($occ->group_name, $existing->all_groups, true)) {
+                    $existing->all_groups[] = $occ->group_name;
+                }
+                foreach (explode(',', (string) ($occ->position ?? '')) as $posPart) {
+                    $posTrim = trim($posPart);
+                    if ($posTrim !== '' && !in_array($posTrim, $existing->all_positions, true)) {
+                        $existing->all_positions[] = $posTrim;
+                    }
+                }
+                $existing->has_solo_any = $existing->has_solo_any || (bool) $occ->is_solo_flag;
+
+                if (!$existing->has_own_photo && $occHasPhoto) {
+                    $existing->resolved_photo = $occ->resolved_photo;
+                    $existing->photo = $occ->photo;
+                    $existing->has_own_photo = true;
+                    $existing->group_name = $occ->group_name;
+                    $existing->generation_label = $occ->generation_label;
+                    $existing->status_label = $occ->status_label;
+                    $existing->agency_name = $occ->agency_name;
+                }
+            }
+        }
+
+        $uniqueArtists = collect(array_values($uniqueArtistsMap))->map(function ($art) {
+            $art->groups_display = implode(', ', $art->all_groups);
+            if (empty($art->position) && !empty($art->all_positions)) {
+                $art->position = implode(', ', $art->all_positions);
+            }
+            return $art;
+        });
+
+        $activeUser = auth()->user();
+        $userBiasText = trim((string) (
+            ($activeUser->bias ?? null)
+            ?: ($activeUser->favorite_bias ?? null)
+            ?: ($activeUser ? session('bias_favorit_' . $activeUser->id, '') : '')
+        ));
+
+        $hasSelectedBias = $userBiasText !== '';
+        $biasPhotoUrl = null;
+        $matchedBiasLabel = $userBiasText;
+
+        if ($hasSelectedBias) {
+            $biasLower = strtolower($userBiasText);
+            $keywords = array_values(array_filter(
+                preg_split('/[\s,\-\/\(\)\|]+/', $biasLower),
+                fn($w) => strlen($w) >= 2 && !in_array($w, ['nct', 'sm', 'dan', 'atau'])
+            ));
+
+            foreach ($allArtistOccurrences as $art) {
+                $stage = strtolower(trim((string) ($art->stage_name ?? $art->name ?? '')));
+                $birth = strtolower(trim((string) ($art->birth_name ?? '')));
+
+                $isDirectMatch = ($stage !== '' && ($biasLower === $stage || str_contains($biasLower, $stage)))
+                    || ($birth !== '' && ($biasLower === $birth || str_contains($biasLower, $birth)));
+
+                $isKeywordMatch = false;
+                if (!$isDirectMatch && $stage !== '') {
+                    foreach ($keywords as $kw) {
+                        if ($stage === $kw || str_contains($stage, $kw)) {
+                            $isKeywordMatch = true;
+                            break;
+                        }
+                    }
+                }
+
+                if ($isDirectMatch || $isKeywordMatch) {
+                    $rawPhoto = $art->resolved_photo ?? ($art->photo ?? null);
+                    if (!empty($rawPhoto)) {
+                        $biasPhotoUrl = str_starts_with($rawPhoto, 'http') ? $rawPhoto : asset($rawPhoto);
+                        $matchedBiasLabel = $art->stage_name ?? $userBiasText;
+                        break;
+                    }
+                }
+            }
+
+            if (!$biasPhotoUrl) {
+                foreach ($allSortedEntries as $grpItem) {
+                    $gName = strtolower(trim((string) ($grpItem->name ?? '')));
+                    if ($gName !== '' && ($biasLower === $gName || str_contains($biasLower, $gName) || str_contains($gName, $biasLower))) {
+                        $rawPhoto = $grpItem->photo ?? null;
+                        if (!empty($rawPhoto)) {
+                            $biasPhotoUrl = str_starts_with($rawPhoto, 'http') ? $rawPhoto : asset($rawPhoto);
+                            $matchedBiasLabel = $grpItem->name;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        $showBiasRightPane = $hasSelectedBias && $biasPhotoUrl;
+
+        $userAvatarUrl = null;
+        if ($activeUser) {
+            $rawAvatar = trim((string) ($activeUser->getRawOriginal('avatar') ?? $activeUser->avatar ?? ''));
+            if ($rawAvatar !== '') {
+                if (str_starts_with($rawAvatar, 'http://') || str_starts_with($rawAvatar, 'https://')) {
+                    $parsedPath = parse_url($rawAvatar, PHP_URL_PATH);
+                    if (!empty($parsedPath) && str_contains($parsedPath, '/uploads/')) {
+                        $relPath = ltrim(substr($parsedPath, strpos($parsedPath, 'uploads/')), '/');
+                        if (is_file(public_path($relPath))) {
+                            $userAvatarUrl = asset($relPath) . '?v=' . filemtime(public_path($relPath));
+                        }
+                    } else {
+                        $userAvatarUrl = $rawAvatar;
+                    }
+                } else {
+                    $cleanRel = ltrim($rawAvatar, '/');
+                    $fullFile = public_path($cleanRel);
+                    if (is_file($fullFile)) {
+                        $userAvatarUrl = asset($cleanRel) . '?v=' . filemtime($fullFile);
+                    }
+                }
+            }
+        }
     @endphp
 
-    <div class="max-w-6xl mx-auto space-y-7">
-        
-        <!-- Header Dashboard: Judul di Kiri + Profil & Titik Tiga di Kanan -->
+    @if($showBiasRightPane)
+        <!-- Area Foto Bias di Sisi Kanan (Ukuran Tetap Lega, Tajam, & Gradasi Rapi) -->
+        <div aria-hidden="true"
+             class="pointer-events-none fixed inset-y-0 right-0 w-full sm:w-[45vw] md:w-[38vw] lg:w-[33vw] z-0 overflow-hidden select-none">
+            <img src="{{ $biasPhotoUrl }}"
+                 alt="{{ $matchedBiasLabel }}"
+                 class="w-full h-full object-cover object-top opacity-100 contrast-105 saturate-105 transition-all duration-500"
+                 style="-webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 14%, rgba(0, 0, 0, 0.92) 28%, rgba(0, 0, 0, 1) 42%); mask-image: linear-gradient(to right, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 14%, rgba(0, 0, 0, 0.92) 28%, rgba(0, 0, 0, 1) 42%);">
+            <div class="absolute bottom-4 left-6 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur-xs border border-pink-200 text-xs font-bold text-rose-600 shadow-sm">
+                💖 Bias: {{ $matchedBiasLabel }}
+            </div>
+        </div>
+    @endif
+
+    <div class="relative z-10 space-y-7 {{ $showBiasRightPane ? 'w-full lg:w-[63vw] max-w-5xl lg:ml-8 xl:ml-12 mr-auto' : 'max-w-6xl mx-auto' }}">
+
+        <!-- Header Dashboard: Judul di Kiri + Profil/Login & Titik Tiga di Kanan -->
         <div class="flex flex-wrap justify-between items-center gap-4 bg-white p-6 rounded-2xl shadow border border-pink-200">
             <div>
                 <h1 class="text-2xl font-black text-rose-600">SM Entertainment Database</h1>
-                <p class="text-xs text-slate-500 mt-0.5">Daftar grup, sub unit, artis, album, dan member.</p>
+                <p class="text-xs text-slate-500 mt-0.5">Daftar grup, sub unit, solo, artis, album, dan member.</p>
             </div>
 
             <div class="flex items-center gap-2.5">
                 @auth
                 <a href="{{ route('users.edit', auth()->id()) }}" class="flex items-center gap-2 bg-pink-100 hover:bg-pink-200 p-1.5 pr-3.5 rounded-full transition" title="Pengaturan Akun">
                     <div class="w-9 h-9 rounded-full bg-rose-500 text-white font-bold flex items-center justify-center text-sm shadow overflow-hidden">
-                        @if(auth()->user()->avatar)
-                            <img src="{{ auth()->user()->avatar }}" alt="Avatar" class="w-full h-full object-cover">
+                        @if($userAvatarUrl)
+                            <img src="{{ $userAvatarUrl }}" alt="Avatar" class="w-full h-full object-cover">
                         @else
                             {{ strtoupper(substr(auth()->user()->name, 0, 1)) }}
                         @endif
                     </div>
                     <span class="text-xs font-semibold text-rose-700 hidden sm:inline">{{ auth()->user()->name }}</span>
                 </a>
+                @else
+                <a href="{{ route('login') }}" class="flex items-center gap-2 bg-rose-500 hover:bg-rose-600 text-white px-4 py-2 rounded-full text-xs font-bold shadow transition" title="Login Akun">
+                    Login
+                </a>
                 @endauth
 
+                @auth
                 <!-- Dropdown Titik Tiga di Sebelah Kanan Pinggir Profil -->
                 <div class="relative">
                     <button type="button"
@@ -139,6 +542,17 @@
                             </div>
                         </a>
 
+                        <a href="{{ route('kpop.create', ['type' => 'solo']) }}"
+                           class="group flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-pink-50 transition mt-0.5">
+                            <span class="w-8 h-8 rounded-full bg-pink-100 text-rose-600 border border-pink-200 flex items-center justify-center font-bold text-base leading-none group-hover:bg-rose-500 group-hover:text-white group-hover:border-rose-500 group-hover:scale-105 transition">
+                                +
+                            </span>
+                            <div class="flex flex-col">
+                                <span class="text-xs font-extrabold text-slate-800 group-hover:text-rose-600 transition">Add Solo</span>
+                                <span class="text-[10px] text-slate-400">Tambah artis solo baru lengkap</span>
+                            </div>
+                        </a>
+
                         <div class="border-t border-pink-100 my-2"></div>
 
                         <form method="POST" action="{{ route('logout') }}" onsubmit="return confirm('Yakin mau logout?')">
@@ -158,19 +572,20 @@
                         </form>
                     </div>
                 </div>
+                @endauth
             </div>
         </div>
 
-        <!-- Judul Bagian -> Kotak Pencarian Panjang -> Tab Grup, Sub Unit & Artis -->
+        <!-- Judul Bagian -> Kotak Pencarian Panjang -> Tab Grup, Sub Unit, Solo & Artis -->
         <div class="space-y-3">
-            <h2 class="text-lg font-bold text-slate-700">Daftar Grup, Sub Unit &amp; Artis SM Entertainment</h2>
+            <h2 class="text-lg font-bold text-slate-700">Daftar Grup, Sub Unit, Solo &amp; Artis SM Entertainment</h2>
 
             <!-- Kotak Pencarian Memanjang -->
             <div class="relative w-full">
                 <input type="text"
                        id="kpopSearchInput"
                        oninput="applyKpopSearch()"
-                       placeholder="Cari nama grup, sub unit, member, posisi, generasi, atau status..."
+                       placeholder="Cari nama grup, sub unit, solo, member, posisi, generasi, atau status..."
                        class="w-full pl-4 pr-10 py-2.5 rounded-2xl bg-white border border-pink-200 text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:border-rose-500 shadow-xs">
                 <button type="button"
                         id="clearSearchBtn"
@@ -181,9 +596,9 @@
                 </button>
             </div>
 
-            <!-- Switcher Grup, Sub Unit & Artis di Bawah Pencarian -->
+            <!-- Switcher Grup, Sub Unit, Solo & Artis di Bawah Pencarian -->
             <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div class="inline-flex items-center bg-white p-1 rounded-2xl border border-pink-200 shadow-sm">
+                <div class="inline-flex flex-wrap items-center bg-white p-1 rounded-2xl border border-pink-200 shadow-sm">
                     <button type="button" id="btnTabGrup" onclick="switchKpopTab('grup')"
                             class="px-4 py-1.5 rounded-xl text-xs font-bold bg-rose-500 text-white shadow-xs transition cursor-pointer">
                         Grup ({{ $sortedGroups->count() }})
@@ -192,9 +607,13 @@
                             class="px-4 py-1.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-pink-50 transition cursor-pointer">
                         Sub Unit ({{ $sortedSubUnits->count() }})
                     </button>
+                    <button type="button" id="btnTabSolo" onclick="switchKpopTab('solo')"
+                            class="px-4 py-1.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-pink-50 transition cursor-pointer">
+                        Solo ({{ $sortedSolos->count() }})
+                    </button>
                     <button type="button" id="btnTabArtis" onclick="switchKpopTab('artis')"
                             class="px-4 py-1.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-pink-50 transition cursor-pointer">
-                        Artis ({{ $allArtists->count() }})
+                        Artis ({{ $uniqueArtists->count() }})
                     </button>
                 </div>
             </div>
@@ -204,17 +623,17 @@
         <div id="sectionGrup" class="space-y-6">
             @forelse($sortedGroups as $group)
                 @php
-                    $memberNamesSearch = $group->artists->map(fn($a) => ($a->stage_name ?? '') . ' ' . ($a->birth_name ?? '') . ' ' . ($a->position ?? ''))->implode(' ');
+                    $memberNamesSearch = $group->artists->map(fn($a) => ($a->stage_name ?? '') . ' ' . ($a->birth_name ?? '') . ' ' . ($a->position ?? '') . (!empty($a->is_solo) ? ' solo' : ''))->implode(' ');
                     $albumNamesSearch = $group->albums->map(fn($al) => ($al->title ?? '') . ' ' . ($al->type ?? ''))->implode(' ');
                     $groupSearchText = strtolower($group->name . ' grup ' . $group->generation_label . ' ' . $group->status_label . ' ' . $group->agency_name . ' ' . $memberNamesSearch . ' ' . $albumNamesSearch);
                 @endphp
                 <div class="group-card bg-white rounded-2xl shadow border border-pink-100 p-6 space-y-6"
                      data-search="{{ $groupSearchText }}">
-                    
+
                     <!-- Header Grup -->
                     <div class="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                         <div class="flex items-center gap-4">
-                            <img src="{{ $group->photo }}" alt="{{ $group->name }}" class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
+                            <img src="{{ $getEntityPhoto($group) }}" alt="{{ $group->name }}" class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
                             <div>
                                 <div class="flex flex-wrap items-center gap-2">
                                     <h3 class="text-xl font-black text-slate-800">{{ $group->name }}</h3>
@@ -230,6 +649,7 @@
                                 </p>
                             </div>
                         </div>
+                        @auth
                         <div class="flex items-center gap-2">
                             <a href="{{ route('kpop.show', $group->id) }}" class="bg-pink-100 text-rose-600 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-pink-200">Detail</a>
                             <a href="{{ route('kpop.edit', $group->id) }}" class="bg-amber-100 text-amber-700 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-amber-200">Edit</a>
@@ -239,22 +659,33 @@
                                 <button type="submit" class="bg-red-100 text-red-600 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-red-200">Hapus</button>
                             </form>
                         </div>
+                        @endauth
                     </div>
 
                     <!-- Grid Member & Album -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        
+
                         <!-- Daftar Member -->
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Member / Artis</h4>
                             <div class="grid grid-cols-2 gap-3">
                                 @forelse($group->artists as $artist)
+                                    @php
+                                        $artistStage = $artist->stage_name ?? ($artist->name ?? 'Artis');
+                                        $artistImg = $getArtistPhoto($artist);
+                                    @endphp
                                     <a href="{{ route('kpop.artists.show', $artist->id) }}"
+                                       data-artist-name="{{ $artistStage }}"
                                        class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-pink-100 hover:border-rose-300 shadow-sm transition">
-                                        <img src="{{ $artist->photo }}" alt="{{ $artist->stage_name }}" class="w-10 h-10 rounded-full object-cover">
-                                        <div>
-                                            <p class="text-xs font-bold text-slate-800">{{ $artist->stage_name }}</p>
-                                            <p class="text-[10px] text-slate-500">{{ $artist->position }}</p>
+                                        <img src="{{ $artistImg }}" alt="{{ $artistStage }}" class="artist-avatar-img w-10 h-10 rounded-full object-cover">
+                                        <div class="min-w-0">
+                                            <div class="flex items-center gap-1.5 flex-wrap">
+                                                <p class="text-xs font-bold text-slate-800 truncate">{{ $artistStage }}</p>
+                                                @if(!empty($artist->is_solo))
+                                                    <span class="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9px] font-bold">Solo</span>
+                                                @endif
+                                            </div>
+                                            <p class="text-[10px] text-slate-500 truncate">{{ $artist->position }}</p>
                                         </div>
                                     </a>
                                 @empty
@@ -269,11 +700,8 @@
                             <div class="space-y-2">
                                 @forelse($group->albums as $album)
                                     <div class="flex justify-between items-center bg-white p-3 rounded-xl border border-pink-100 shadow-sm">
-                                        <div>
-                                            <p class="text-xs font-bold text-slate-800">{{ $album->title }}</p>
-                                            <p class="text-[10px] text-slate-500">Rilis: {{ $album->release_date }}</p>
-                                        </div>
-                                        <span class="bg-pink-100 text-rose-600 text-[10px] font-bold px-2.5 py-1 rounded-lg">{{ $album->type }}</span>
+                                        <p class="text-xs font-bold text-slate-800 truncate">{{ $album->title }}</p>
+                                        <span class="bg-pink-100 text-rose-600 text-[10px] font-bold px-2.5 py-1 rounded-lg shrink-0">{{ $album->type }}</span>
                                     </div>
                                 @empty
                                     <p class="text-xs text-slate-400 italic">Belum ada data album.</p>
@@ -295,21 +723,21 @@
             </div>
         </div>
 
-        <!-- SECTION 2: Tampilan Data Sub Unit (Fitur Disamakan dengan Halaman Grup) -->
+        <!-- SECTION 2: Tampilan Data Sub Unit -->
         <div id="sectionSubUnit" class="hidden space-y-6">
             @forelse($sortedSubUnits as $subUnit)
                 @php
-                    $memberNamesSearch = $subUnit->artists->map(fn($a) => ($a->stage_name ?? '') . ' ' . ($a->birth_name ?? '') . ' ' . ($a->position ?? ''))->implode(' ');
+                    $memberNamesSearch = $subUnit->artists->map(fn($a) => ($a->stage_name ?? '') . ' ' . ($a->birth_name ?? '') . ' ' . ($a->position ?? '') . (!empty($a->is_solo) ? ' solo' : ''))->implode(' ');
                     $albumNamesSearch = $subUnit->albums->map(fn($al) => ($al->title ?? '') . ' ' . ($al->type ?? ''))->implode(' ');
                     $subUnitSearchText = strtolower($subUnit->name . ' sub unit ' . $subUnit->generation_label . ' ' . $subUnit->status_label . ' ' . $subUnit->agency_name . ' ' . $memberNamesSearch . ' ' . $albumNamesSearch);
                 @endphp
                 <div class="subunit-card bg-white rounded-2xl shadow border border-pink-100 p-6 space-y-6"
                      data-search="{{ $subUnitSearchText }}">
-                    
+
                     <!-- Header Sub Unit -->
                     <div class="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                         <div class="flex items-center gap-4">
-                            <img src="{{ $subUnit->photo }}" alt="{{ $subUnit->name }}" class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
+                            <img src="{{ $getEntityPhoto($subUnit) }}" alt="{{ $subUnit->name }}" class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
                             <div>
                                 <div class="flex flex-wrap items-center gap-2">
                                     <h3 class="text-xl font-black text-slate-800">{{ $subUnit->name }}</h3>
@@ -328,6 +756,7 @@
                                 </p>
                             </div>
                         </div>
+                        @auth
                         <div class="flex items-center gap-2">
                             <a href="{{ route('kpop.show', $subUnit->id) }}" class="bg-pink-100 text-rose-600 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-pink-200">Detail</a>
                             <a href="{{ route('kpop.edit', $subUnit->id) }}" class="bg-amber-100 text-amber-700 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-amber-200">Edit</a>
@@ -337,22 +766,33 @@
                                 <button type="submit" class="bg-red-100 text-red-600 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-red-200">Hapus</button>
                             </form>
                         </div>
+                        @endauth
                     </div>
 
                     <!-- Grid Member & Album -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        
+
                         <!-- Daftar Member -->
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Member / Artis</h4>
                             <div class="grid grid-cols-2 gap-3">
                                 @forelse($subUnit->artists as $artist)
+                                    @php
+                                        $artistStage = $artist->stage_name ?? ($artist->name ?? 'Artis');
+                                        $artistImg = $getArtistPhoto($artist);
+                                    @endphp
                                     <a href="{{ route('kpop.artists.show', $artist->id) }}"
+                                       data-artist-name="{{ $artistStage }}"
                                        class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-pink-100 hover:border-rose-300 shadow-sm transition">
-                                        <img src="{{ $artist->photo }}" alt="{{ $artist->stage_name }}" class="w-10 h-10 rounded-full object-cover">
-                                        <div>
-                                            <p class="text-xs font-bold text-slate-800">{{ $artist->stage_name }}</p>
-                                            <p class="text-[10px] text-slate-500">{{ $artist->position }}</p>
+                                        <img src="{{ $artistImg }}" alt="{{ $artistStage }}" class="artist-avatar-img w-10 h-10 rounded-full object-cover">
+                                        <div class="min-w-0">
+                                            <div class="flex items-center gap-1.5 flex-wrap">
+                                                <p class="text-xs font-bold text-slate-800 truncate">{{ $artistStage }}</p>
+                                                @if(!empty($artist->is_solo))
+                                                    <span class="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[9px] font-bold">Solo</span>
+                                                @endif
+                                            </div>
+                                            <p class="text-[10px] text-slate-500 truncate">{{ $artist->position }}</p>
                                         </div>
                                     </a>
                                 @empty
@@ -367,11 +807,8 @@
                             <div class="space-y-2">
                                 @forelse($subUnit->albums as $album)
                                     <div class="flex justify-between items-center bg-white p-3 rounded-xl border border-pink-100 shadow-sm">
-                                        <div>
-                                            <p class="text-xs font-bold text-slate-800">{{ $album->title }}</p>
-                                            <p class="text-[10px] text-slate-500">Rilis: {{ $album->release_date }}</p>
-                                        </div>
-                                        <span class="bg-pink-100 text-rose-600 text-[10px] font-bold px-2.5 py-1 rounded-lg">{{ $album->type }}</span>
+                                        <p class="text-xs font-bold text-slate-800 truncate">{{ $album->title }}</p>
+                                        <span class="bg-pink-100 text-rose-600 text-[10px] font-bold px-2.5 py-1 rounded-lg shrink-0">{{ $album->type }}</span>
                                     </div>
                                 @empty
                                     <p class="text-xs text-slate-400 italic">Belum ada data album.</p>
@@ -393,23 +830,125 @@
             </div>
         </div>
 
-        <!-- SECTION 3: Tampilan Daftar Artis -->
+        <!-- SECTION 2B: Tampilan Data Solo -->
+        <div id="sectionSolo" class="hidden space-y-6">
+            @forelse($sortedSolos as $solo)
+                @php
+                    $memberNamesSearch = $solo->artists->map(fn($a) => ($a->stage_name ?? '') . ' ' . ($a->birth_name ?? '') . ' ' . ($a->position ?? ''))->implode(' ');
+                    $albumNamesSearch = $solo->albums->map(fn($al) => ($al->title ?? '') . ' ' . ($al->type ?? ''))->implode(' ');
+                    $soloSearchText = strtolower($solo->name . ' solo ' . $solo->generation_label . ' ' . $solo->status_label . ' ' . $solo->agency_name . ' ' . $memberNamesSearch . ' ' . $albumNamesSearch);
+                @endphp
+                <div class="solo-card bg-white rounded-2xl shadow border border-pink-100 p-6 space-y-6"
+                     data-search="{{ $soloSearchText }}">
+
+                    <!-- Header Solo -->
+                    <div class="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
+                        <div class="flex items-center gap-4">
+                            <img src="{{ $getEntityPhoto($solo) }}" alt="{{ $solo->name }}" class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <h3 class="text-xl font-black text-slate-800">{{ $solo->name }}</h3>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[11px] font-bold">
+                                        Solo
+                                    </span>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-pink-100 text-rose-600 text-[11px] font-bold">
+                                        {{ $solo->generation_label }}
+                                    </span>
+                                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {{ $solo->status_badge_class }}">
+                                        {{ $solo->status_label }}
+                                    </span>
+                                </div>
+                                <p class="text-xs text-slate-500 mt-0.5">
+                                    Debut: {{ $solo->debut_date }} &bull; <span class="font-semibold text-rose-600">{{ $solo->generation_label }}</span> &bull; Status: <span class="font-semibold text-slate-700">{{ $solo->status_label }}</span> | Agensi: {{ $solo->agency_name }}
+                                </p>
+                            </div>
+                        </div>
+                        @auth
+                        <div class="flex items-center gap-2">
+                            <a href="{{ route('kpop.show', $solo->id) }}" class="bg-pink-100 text-rose-600 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-pink-200">Detail</a>
+                            <a href="{{ route('kpop.edit', $solo->id) }}" class="bg-amber-100 text-amber-700 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-amber-200">Edit</a>
+                            <form action="{{ route('kpop.destroy', $solo->id) }}" method="POST" onsubmit="return confirm('Yakin ingin menghapus data solo ini?')">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="bg-red-100 text-red-600 px-3 py-1.5 rounded-xl text-xs font-semibold hover:bg-red-200">Hapus</button>
+                            </form>
+                        </div>
+                        @endauth
+                    </div>
+
+                    <!-- Grid Artis Solo & Album -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+                        <!-- Daftar Artis Solo -->
+                        <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
+                            <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Profil Artis Solo</h4>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                @forelse($solo->artists as $artist)
+                                    @php
+                                        $artistStage = $artist->stage_name ?? ($artist->name ?? 'Artis');
+                                        $artistImg = $getArtistPhoto($artist);
+                                    @endphp
+                                    <a href="{{ route('kpop.artists.show', $artist->id) }}"
+                                       data-artist-name="{{ $artistStage }}"
+                                       class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-pink-100 hover:border-rose-300 shadow-sm transition">
+                                        <img src="{{ $artistImg }}" alt="{{ $artistStage }}" class="artist-avatar-img w-10 h-10 rounded-full object-cover">
+                                        <div>
+                                            <p class="text-xs font-bold text-slate-800">{{ $artistStage }}</p>
+                                            <p class="text-[10px] text-slate-500">{{ $artist->position }} &bull; Solo</p>
+                                        </div>
+                                    </a>
+                                @empty
+                                    <p class="text-xs text-slate-400 italic col-span-2">Belum ada data artis solo.</p>
+                                @endforelse
+                            </div>
+                        </div>
+
+                        <!-- Daftar Album -->
+                        <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
+                            <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Album</h4>
+                            <div class="space-y-2">
+                                @forelse($solo->albums as $album)
+                                    <div class="flex justify-between items-center bg-white p-3 rounded-xl border border-pink-100 shadow-sm">
+                                        <p class="text-xs font-bold text-slate-800 truncate">{{ $album->title }}</p>
+                                        <span class="bg-pink-100 text-rose-600 text-[10px] font-bold px-2.5 py-1 rounded-lg shrink-0">{{ $album->type }}</span>
+                                    </div>
+                                @empty
+                                    <p class="text-xs text-slate-400 italic">Belum ada data album.</p>
+                                @endforelse
+                            </div>
+                        </div>
+
+                    </div>
+
+                </div>
+            @empty
+                <div class="bg-white rounded-2xl shadow border border-pink-100 p-8 text-center text-slate-400 text-sm">
+                    Belum ada data solo. Silakan buka menu titik tiga di kanan atas lalu pilih <b>"Add Solo"</b>!
+                </div>
+            @endforelse
+
+            <div id="noSoloSearchResult" class="hidden bg-white rounded-2xl shadow border border-pink-100 p-8 text-center text-slate-400 text-sm">
+                Tidak ada data solo yang cocok dengan kata kunci pencarian.
+            </div>
+        </div>
+
+        <!-- SECTION 3: Tampilan Daftar Artis (1 Nama = 1 Artis) -->
         <div id="sectionArtis" class="hidden space-y-4">
-            @if($allArtists->isEmpty())
+            @if($uniqueArtists->isEmpty())
                 <div class="bg-white rounded-2xl shadow border border-pink-100 p-8 text-center text-slate-400 text-sm">
                     Belum ada data artis/member yang terdaftar.
                 </div>
             @else
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    @foreach($allArtists as $artist)
+                    @foreach($uniqueArtists as $artist)
                         @php
                             $stageName = $artist->stage_name ?? $artist->name;
                             $birthName = $artist->birth_name ?? $stageName;
                             $position = $artist->position ?? 'Member';
-                            $artistPhoto = $artist->photo
-                                ? (str_starts_with($artist->photo, 'http') ? $artist->photo : asset($artist->photo))
-                                : 'https://ui-avatars.com/api/?name=' . urlencode($stageName) . '&background=fce7f3&color=e11d48&size=200';
-                            $artistSearchText = strtolower($stageName . ' ' . $birthName . ' ' . $position . ' ' . $artist->group_name . ' ' . $artist->generation_label . ' ' . $artist->status_label . ' ' . $artist->agency_name);
+                            $isSoloItem = (bool) ($artist->has_solo_any ?? $artist->is_solo_flag ?? false);
+                            $artistPhoto = $artist->resolved_photo ?? $getArtistPhoto($artist);
+                            $groupsListText = $artist->groups_display ?? $artist->group_name;
+                            $artistSearchText = strtolower($stageName . ' ' . $birthName . ' ' . $position . ' ' . $groupsListText . ' ' . $artist->generation_label . ' ' . $artist->status_label . ' ' . $artist->agency_name . ($isSoloItem ? ' solo' : ''));
                         @endphp
                         <button type="button"
                                 onclick="openArtistQuickModal(this)"
@@ -417,20 +956,28 @@
                                 data-stage-name="{{ $stageName }}"
                                 data-birth-name="{{ $birthName }}"
                                 data-position="{{ $position }}"
-                                data-group-name="{{ $artist->group_name }}"
+                                data-group-name="{{ $groupsListText }}"
                                 data-agency-name="{{ $artist->agency_name }}"
                                 data-generation-label="{{ $artist->generation_label }}"
                                 data-status-label="{{ $artist->status_label }}"
+                                data-is-solo="{{ $isSoloItem ? '1' : '0' }}"
                                 data-photo="{{ $artistPhoto }}"
                                 class="artist-card w-full text-left bg-white hover:bg-pink-50/40 rounded-2xl shadow border border-pink-100 hover:border-rose-300 p-5 flex items-start gap-4 transition cursor-pointer">
                             <img src="{{ $artistPhoto }}" alt="{{ $stageName }}"
-                                 class="w-24 h-24 rounded-2xl object-cover border-2 border-pink-100 shadow-sm shrink-0">
+                                 class="artist-avatar-img w-24 h-24 rounded-2xl object-cover border-2 border-pink-100 shadow-sm shrink-0">
 
                             <div class="flex-1 min-w-0 space-y-1.5">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <h3 class="text-base font-black text-slate-900 truncate">{{ $stageName }}</h3>
-                                    <span class="px-2.5 py-0.5 rounded-full bg-pink-100 text-rose-600 text-[10px] font-bold">
-                                        {{ $artist->group_name }} &bull; {{ $artist->generation_label }}
+                                    <div class="flex items-center gap-1.5 min-w-0">
+                                        <h3 class="text-base font-black text-slate-900 truncate">{{ $stageName }}</h3>
+                                        @if($isSoloItem)
+                                            <span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold shrink-0">
+                                                Solo
+                                            </span>
+                                        @endif
+                                    </div>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-pink-100 text-rose-600 text-[10px] font-bold truncate max-w-[220px]">
+                                        {{ $groupsListText }} &bull; {{ $artist->generation_label }}
                                     </span>
                                 </div>
 
@@ -444,7 +991,7 @@
                                 </p>
 
                                 <p class="text-[11px] text-slate-500">
-                                    Dari grup: <span class="font-bold text-slate-700">{{ $artist->group_name }}</span> ({{ $artist->generation_label }} &bull; {{ $artist->status_label }} &bull; {{ $artist->agency_name }})
+                                    Grup / Unit: <span class="font-bold text-slate-700">{{ $groupsListText }}</span> ({{ $artist->generation_label }} &bull; {{ $artist->status_label }} &bull; {{ $artist->agency_name }})
                                 </p>
                             </div>
                         </button>
@@ -485,16 +1032,9 @@
                             <span id="quickModalPosition" class="font-bold text-rose-600 text-sm"></span>
                         </div>
                         <div>
-                            <span class="text-slate-400 block text-[11px]">Dari Grup Mana</span>
-                            <span id="quickModalGroup" class="font-bold text-slate-800 text-sm"></span>
+                            <span class="text-slate-400 block text-[11px]">Grup &amp; Info</span>
+                            <span id="quickModalGroup" class="font-semibold text-slate-700"></span>
                         </div>
-                    </div>
-
-                    <div class="pt-3 flex justify-center sm:justify-start">
-                        <button type="button" onclick="closeArtistQuickModal()"
-                                class="px-5 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold shadow transition cursor-pointer">
-                            Tutup
-                        </button>
                     </div>
                 </div>
             </div>
@@ -502,136 +1042,156 @@
     </div>
 
     <script>
+        let activeKpopTab = 'grup';
+
+        function normalizeNameKey(raw) {
+            return (raw || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        }
+
+        function isRealArtistPhotoSrc(src) {
+            if (!src) return false;
+            return !src.toLowerCase().includes('ui-avatars.com');
+        }
+
+        function syncDuplicateArtistPhotos() {
+            const photoMap = new Map();
+
+            document.querySelectorAll('.artist-card').forEach(card => {
+                const nameKey = normalizeNameKey(card.dataset.stageName);
+                const img = card.querySelector('img.artist-avatar-img');
+                if (nameKey && img && img.src && isRealArtistPhotoSrc(img.src) && !photoMap.has(nameKey)) {
+                    photoMap.set(nameKey, img.src);
+                }
+            });
+
+            document.querySelectorAll('[data-artist-name]').forEach(el => {
+                const nameKey = normalizeNameKey(el.dataset.artistName);
+                const img = el.querySelector('img');
+                if (nameKey && img && photoMap.has(nameKey)) {
+                    const matchedSrc = photoMap.get(nameKey);
+                    if (img.src !== matchedSrc) {
+                        img.src = matchedSrc;
+                    }
+                }
+            });
+
+            document.querySelectorAll('.artist-card').forEach(card => {
+                const nameKey = normalizeNameKey(card.dataset.stageName);
+                const img = card.querySelector('img.artist-avatar-img');
+                if (nameKey && img && photoMap.has(nameKey)) {
+                    const matchedSrc = photoMap.get(nameKey);
+                    img.src = matchedSrc;
+                    card.dataset.photo = matchedSrc;
+                }
+            });
+        }
+
+        document.addEventListener('DOMContentLoaded', syncDuplicateArtistPhotos);
+        window.addEventListener('load', syncDuplicateArtistPhotos);
+
         function toggleKpopMenu(event) {
             event.stopPropagation();
             const menu = document.getElementById('kpopDropdownMenu');
-            if (menu) {
-                menu.classList.toggle('hidden');
-            }
+            if (menu) menu.classList.toggle('hidden');
         }
 
-        document.addEventListener('click', function (e) {
+        document.addEventListener('click', function () {
             const menu = document.getElementById('kpopDropdownMenu');
-            const btn = document.getElementById('kpopMenuBtn');
             if (menu && !menu.classList.contains('hidden')) {
-                if (!menu.contains(e.target) && (!btn || !btn.contains(e.target))) {
-                    menu.classList.add('hidden');
-                }
+                menu.classList.add('hidden');
             }
         });
 
         function switchKpopTab(tab) {
-            const sectionGrup = document.getElementById('sectionGrup');
-            const sectionSubUnit = document.getElementById('sectionSubUnit');
-            const sectionArtis = document.getElementById('sectionArtis');
+            activeKpopTab = tab;
 
-            const btnGrup = document.getElementById('btnTabGrup');
-            const btnSubUnit = document.getElementById('btnTabSubUnit');
-            const btnArtis = document.getElementById('btnTabArtis');
+            const sections = {
+                grup: document.getElementById('sectionGrup'),
+                sub_unit: document.getElementById('sectionSubUnit'),
+                solo: document.getElementById('sectionSolo'),
+                artis: document.getElementById('sectionArtis'),
+            };
 
-            const activeCls = 'px-4 py-1.5 rounded-xl text-xs font-bold bg-rose-500 text-white shadow-xs transition cursor-pointer';
-            const inactiveCls = 'px-4 py-1.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-pink-50 transition cursor-pointer';
+            const buttons = {
+                grup: document.getElementById('btnTabGrup'),
+                sub_unit: document.getElementById('btnTabSubUnit'),
+                solo: document.getElementById('btnTabSolo'),
+                artis: document.getElementById('btnTabArtis'),
+            };
 
-            sectionGrup.classList.add('hidden');
-            sectionSubUnit.classList.add('hidden');
-            sectionArtis.classList.add('hidden');
+            Object.entries(sections).forEach(([key, el]) => {
+                if (!el) return;
+                if (key === tab) el.classList.remove('hidden');
+                else el.classList.add('hidden');
+            });
 
-            btnGrup.className = inactiveCls;
-            btnSubUnit.className = inactiveCls;
-            btnArtis.className = inactiveCls;
+            Object.entries(buttons).forEach(([key, btn]) => {
+                if (!btn) return;
+                if (key === tab) {
+                    btn.className = 'px-4 py-1.5 rounded-xl text-xs font-bold bg-rose-500 text-white shadow-xs transition cursor-pointer';
+                } else {
+                    btn.className = 'px-4 py-1.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-pink-50 transition cursor-pointer';
+                }
+            });
 
-            if (tab === 'sub_unit') {
-                sectionSubUnit.classList.remove('hidden');
-                btnSubUnit.className = activeCls;
-            } else if (tab === 'artis') {
-                sectionArtis.classList.remove('hidden');
-                btnArtis.className = activeCls;
-            } else {
-                sectionGrup.classList.remove('hidden');
-                btnGrup.className = activeCls;
-            }
-
+            syncDuplicateArtistPhotos();
             applyKpopSearch();
+        }
+
+        function filterCards(selector, noResultId, query) {
+            const cards = document.querySelectorAll(selector);
+            const noResult = document.getElementById(noResultId);
+            if (!cards.length) return;
+
+            let visibleCount = 0;
+            cards.forEach(card => {
+                const text = (card.dataset.search || '').toLowerCase();
+                const match = !query || text.includes(query);
+                card.classList.toggle('hidden', !match);
+                if (match) visibleCount++;
+            });
+
+            if (noResult) {
+                noResult.classList.toggle('hidden', visibleCount > 0);
+            }
         }
 
         function applyKpopSearch() {
             const input = document.getElementById('kpopSearchInput');
             const clearBtn = document.getElementById('clearSearchBtn');
-            const query = (input ? input.value : '').trim().toLowerCase();
+            const query = (input?.value || '').trim().toLowerCase();
 
             if (clearBtn) {
-                clearBtn.classList.toggle('hidden', query === '');
+                clearBtn.classList.toggle('hidden', query.length === 0);
             }
 
-            const groupCards = document.querySelectorAll('.group-card');
-            let visibleGroups = 0;
-            groupCards.forEach((card) => {
-                const hay = (card.dataset.search || '').toLowerCase();
-                const match = query === '' || hay.includes(query);
-                card.classList.toggle('hidden', !match);
-                if (match) visibleGroups++;
-            });
-
-            const noGroupMsg = document.getElementById('noGroupSearchResult');
-            if (noGroupMsg && groupCards.length > 0) {
-                noGroupMsg.classList.toggle('hidden', visibleGroups > 0);
-            }
-
-            const subUnitCards = document.querySelectorAll('.subunit-card');
-            let visibleSubUnits = 0;
-            subUnitCards.forEach((card) => {
-                const hay = (card.dataset.search || '').toLowerCase();
-                const match = query === '' || hay.includes(query);
-                card.classList.toggle('hidden', !match);
-                if (match) visibleSubUnits++;
-            });
-
-            const noSubUnitMsg = document.getElementById('noSubUnitSearchResult');
-            if (noSubUnitMsg && subUnitCards.length > 0) {
-                noSubUnitMsg.classList.toggle('hidden', visibleSubUnits > 0);
-            }
-
-            const artistCards = document.querySelectorAll('.artist-card');
-            let visibleArtists = 0;
-            artistCards.forEach((card) => {
-                const hay = (card.dataset.search || '').toLowerCase();
-                const match = query === '' || hay.includes(query);
-                card.classList.toggle('hidden', !match);
-                if (match) visibleArtists++;
-            });
-
-            const noArtistMsg = document.getElementById('noArtistSearchResult');
-            if (noArtistMsg && artistCards.length > 0) {
-                noArtistMsg.classList.toggle('hidden', visibleArtists > 0);
-            }
+            filterCards('.group-card', 'noGroupSearchResult', query);
+            filterCards('.subunit-card', 'noSubUnitSearchResult', query);
+            filterCards('.solo-card', 'noSoloSearchResult', query);
+            filterCards('.artist-card', 'noArtistSearchResult', query);
         }
 
         function clearKpopSearch() {
             const input = document.getElementById('kpopSearchInput');
             if (input) {
                 input.value = '';
+                applyKpopSearch();
                 input.focus();
             }
-            applyKpopSearch();
         }
 
         function openArtistQuickModal(button) {
-            const stageName = button.dataset.stageName;
-            const birthName = button.dataset.birthName;
-            const position = button.dataset.position;
-            const groupName = button.dataset.groupName;
-            const agencyName = button.dataset.agencyName;
-            const generationLabel = button.dataset.generationLabel;
-            const statusLabel = button.dataset.statusLabel;
-            const photo = button.dataset.photo;
+            syncDuplicateArtistPhotos();
+            const d = button.dataset;
+            const soloTag = d.isSolo === '1' ? 'Solo • ' : '';
 
-            document.getElementById('quickModalPhoto').src = photo;
-            document.getElementById('quickModalPhoto').alt = stageName;
-            document.getElementById('quickModalGroupBadge').textContent = `${groupName} • ${generationLabel}`;
-            document.getElementById('quickModalStageName').textContent = stageName;
-            document.getElementById('quickModalBirthName').textContent = birthName;
-            document.getElementById('quickModalPosition').textContent = position;
-            document.getElementById('quickModalGroup').textContent = `${groupName} (${generationLabel} • ${statusLabel} • ${agencyName})`;
+            document.getElementById('quickModalPhoto').src = d.photo || '';
+            document.getElementById('quickModalPhoto').alt = d.stageName || '';
+            document.getElementById('quickModalGroupBadge').textContent = `${soloTag}${d.groupName || ''} • ${d.generationLabel || ''}`.trim();
+            document.getElementById('quickModalStageName').textContent = d.stageName || '';
+            document.getElementById('quickModalBirthName').textContent = d.birthName || d.stageName || '';
+            document.getElementById('quickModalPosition').textContent = d.position || 'Member';
+            document.getElementById('quickModalGroup').textContent = `${d.groupName || ''} (${d.generationLabel || ''} • ${d.statusLabel || ''} • ${d.agencyName || ''})${d.isSolo === '1' ? ' • Solo' : ''}`;
 
             const modal = document.getElementById('artistQuickModal');
             modal.classList.remove('hidden');
@@ -644,8 +1204,12 @@
             modal.classList.remove('flex');
         }
 
-        document.getElementById('artistQuickModal').addEventListener('click', function (e) {
-            if (e.target === this) {
+        document.getElementById('artistQuickModal')?.addEventListener('click', function (e) {
+            if (e.target === this) closeArtistQuickModal();
+        });
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') {
                 closeArtistQuickModal();
             }
         });

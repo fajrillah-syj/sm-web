@@ -12,6 +12,7 @@
         $stageName = $artist->stage_name ?? $artist->name;
         $birthName = $artist->birth_name ?? $stageName;
         $position = $artist->position ?? 'Member';
+        $isSoloArtist = (bool) old('is_solo', $artist->is_solo ?? false);
         $photoUrl = $artist->photo
             ? (str_starts_with($artist->photo, 'http') ? $artist->photo : asset($artist->photo))
             : 'https://ui-avatars.com/api/?name=' . urlencode($stageName) . '&background=fce7f3&color=e11d48&size=300';
@@ -93,9 +94,16 @@
                 <img src="{{ $photoUrl }}" alt="{{ $stageName }}"
                      class="w-48 h-48 md:w-56 md:h-56 rounded-3xl object-cover border-4 border-pink-100 shadow">
                 <div>
-                    <span class="inline-block px-3 py-1 rounded-full bg-pink-100 text-rose-600 text-[11px] font-bold uppercase tracking-wider">
-                        {{ $group->name ?? 'SM Entertainment' }}
-                    </span>
+                    <div class="flex flex-wrap items-center justify-center gap-1.5">
+                        <span class="inline-block px-3 py-1 rounded-full bg-pink-100 text-rose-600 text-[11px] font-bold uppercase tracking-wider">
+                            {{ $group->name ?? 'SM Entertainment' }}
+                        </span>
+                        @if($isSoloArtist)
+                            <span class="inline-block px-3 py-1 rounded-full bg-rose-500 text-white text-[11px] font-bold uppercase tracking-wider">
+                                Solo
+                            </span>
+                        @endif
+                    </div>
                     <h1 class="text-2xl font-black text-slate-900 mt-2">{{ $stageName }}</h1>
                     <p class="text-xs font-semibold text-rose-600 mt-1">{{ $position }}</p>
                 </div>
@@ -111,10 +119,17 @@
             <div class="md:col-span-8 space-y-6">
                 {{-- Biodata Member (Bisa Diedit) --}}
                 <div class="bg-pink-50/40 border border-pink-100 rounded-2xl p-5 space-y-4">
-                    <div class="flex items-center justify-between">
-                        <h2 class="text-xs font-extrabold uppercase tracking-wider text-rose-600">
-                            Biodata Member
-                        </h2>
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <h2 class="text-xs font-extrabold uppercase tracking-wider text-rose-600">
+                                Biodata Member
+                            </h2>
+                            @if($isSoloArtist)
+                                <span class="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">
+                                    Solo
+                                </span>
+                            @endif
+                        </div>
                         <span class="text-[11px] text-slate-400">Bisa langsung diedit</span>
                     </div>
 
@@ -142,6 +157,19 @@
                             <label class="text-slate-400 block text-[11px] font-semibold mb-1">Posisi / Tugas Utama</label>
                             <input type="text" name="position" value="{{ old('position', $position) }}"
                                    class="w-full font-bold text-rose-600 bg-pink-50/40 px-3 py-2 rounded-lg border border-pink-200 focus:outline-none focus:border-rose-500">
+                        </div>
+
+                        <div class="sm:col-span-2 bg-white p-3 rounded-xl border border-pink-100 flex items-center justify-between gap-3">
+                            <div>
+                                <span class="text-slate-800 font-bold block">Status Solo</span>
+                                <span class="text-slate-400 text-[11px]">Aktifkan jika artis juga memiliki aktivitas/rilis solo</span>
+                            </div>
+                            <input type="hidden" name="is_solo" value="0">
+                            <label class="inline-flex items-center gap-2 text-xs font-bold text-rose-600 cursor-pointer select-none">
+                                <input type="checkbox" name="is_solo" value="1" {{ $isSoloArtist ? 'checked' : '' }}
+                                       class="w-4 h-4 rounded accent-rose-500 cursor-pointer">
+                                <span>Solo</span>
+                            </label>
                         </div>
                     </div>
                 </div>

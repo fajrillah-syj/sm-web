@@ -4,13 +4,19 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 
 class UserController extends Controller
 {
     public function index()
     {
-        return redirect()->route('users.edit', auth()->id());
+        if (!Auth::check()) {
+            return redirect()->route('login');
+        }
+
+        return redirect()->route('users.edit', Auth::id());
     }
 
     public function create()
@@ -26,11 +32,17 @@ class UserController extends Controller
             'password' => 'required|min:6',
         ]);
 
-        User::create([
+        $createData = [
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
-        ]);
+        ];
+
+        if (Schema::hasColumn('users', 'avatar')) {
+            $createData['avatar'] = null;
+        }
+
+        User::create($createData);
 
         return redirect()->route('kpop.index');
     }
@@ -38,10 +50,10 @@ class UserController extends Controller
     public function edit($id)
     {
         $user = User::findOrFail($id);
+
         return view('users.edit', compact('user'));
     }
 
-    // Update Profil, Foto, & Bias Favorit K-Pop
     public function update(Request $request, $id)
     {
         $user = User::findOrFail($id);
@@ -49,36 +61,109 @@ class UserController extends Controller
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email,' . $id,
-            'photo_file' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
-            'bias' => 'nullable|string|max:255', // Diubah dari favorite_bias menjadi bias agar sinkron dengan form
+            'photo_file' => 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048',
+            'bias' => 'nullable|string|max:255',
         ]);
+
+        $biasValue = $request->filled('bias') ? trim((string) $request->input('bias')) : null;
 
         $data = [
             'name' => $request->name,
             'email' => $request->email,
-            'bias' => $request->bias, // Disimpan ke kolom database 'bias'
         ];
 
-        // Handle Upload Foto Profil / Avatar
-        if ($request->hasFile('photo_file')) {
-            $file = $request->file('photo_file');
-            $filename = time() . '_' . $file->getClientOriginalName();
-            $file->move(public_path('uploads'), $filename);
-            $data['avatar'] = asset('uploads/' . $filename); 
+        if (Schema::hasColumn('users', 'bias')) {
+            $data['bias'] = $biasValue;
+            $user->bias = $biasValue;
+        }
+        if (Schema::hasColumn('users', 'favorite_bias')) {
+            $data['favorite_bias'] = $biasValue;
+            $user->favorite_bias = $biasValue;
         }
 
-        $user->update($data);
+        if ($request->input('remove_photo') === '1') {
+            session()->forget('user_avatar_data_uri_' . $user->id);
 
-        return redirect()->route('users.edit', $user->id)->with('success', 'Profil dan Bias Favorit berhasil diperbarui!');
+            if (Schema::hasColumn('users', 'avatar')) {
+                $oldAvatar = trim((string) ($user->getRawOriginal('avatar') ?? ''));
+                if ($oldAvatar !== '' && !str_starts_with($oldAvatar, 'http')) {
+                    $oldFull = public_path(ltrim($oldAvatar, '/'));
+                    if (is_file($oldFull)) {
+                        @unlink($oldFull);
+                    }
+                }
+                $data['avatar'] = null;
+                $user->avatar = null;
+            }
+        }
+
+        if ($request->hasFile('photo_file')) {
+            $uploadPath = public_path('uploads');
+            if (!is_dir($uploadPath)) {
+                mkdir($uploadPath, 0755, true);
+            }
+
+            if (Schema::hasColumn('users', 'avatar')) {
+                $oldAvatar = trim((string) ($user->getRawOriginal('avatar') ?? ''));
+                if ($oldAvatar !== '' && !str_starts_with($oldAvatar, 'http')) {
+                    $oldFull = public_path(ltrim($oldAvatar, '/'));
+                    if (is_file($oldFull)) {
+                        @unlink($oldFull);
+                    }
+                }
+            }
+
+            $file = $request->file('photo_file');
+            $cleanName = preg_replace('/[^A-Za-z0-9._-]/', '_', $file->getClientOriginalName());
+            $filename = 'user_' . $user->id . '_' . time() . '_' . $cleanName;
+            $file->move($uploadPath, $filename);
+
+            $relativeAvatarPath = 'uploads/' . $filename;
+
+            if (Schema::hasColumn('users', 'avatar')) {
+                $data['avatar'] = $relativeAvatarPath;
+                $user->avatar = $relativeAvatarPath;
+            }
+        }
+
+        $user->forceFill($data);
+        $user->save();
+
+        session(['bias_favorit_' . $user->id => $biasValue ?? '']);
+
+        return redirect()
+            ->route('kpop.index')
+            ->with('success', 'Profil dan foto profil berhasil diperbarui!');
     }
 
     public function destroy($id)
     {
-        if (auth()->id() == $id) {
-            return back()->withErrors(['error' => 'Tidak bisa menghapus akun yang sedang aktif digunakan!']);
+        $user = User::findOrFail($id);
+        $isCurrentUser = (int) Auth::id() === (int) $user->id;
+
+        if (Schema::hasColumn('users', 'avatar')) {
+            $oldAvatar = trim((string) ($user->getRawOriginal('avatar') ?? ''));
+            if ($oldAvatar !== '' && !str_starts_with($oldAvatar, 'http')) {
+                $oldFull = public_path(ltrim($oldAvatar, '/'));
+                if (is_file($oldFull)) {
+                    @unlink($oldFull);
+                }
+            }
         }
 
-        User::findOrFail($id)->delete();
-        return redirect()->route('kpop.index');
+        session()->forget([
+            'bias_favorit_' . $user->id,
+            'user_avatar_data_uri_' . $user->id,
+        ]);
+
+        if ($isCurrentUser) {
+            Auth::logout();
+            request()->session()->invalidate();
+            request()->session()->regenerateToken();
+        }
+
+        $user->delete();
+
+        return redirect()->route('kpop.index')->with('success', 'Akun berhasil dihapus.');
     }
 }
