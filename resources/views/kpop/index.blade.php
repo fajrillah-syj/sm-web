@@ -26,18 +26,6 @@
     @endif
 
     @php
-        // Isi URL foto jika masih kosong / belum ada fotonya (kunci pakai huruf kecil tanpa spasi/tanda hubung)
-        $manualArtistPhotos = [
-            // 'taeyong' => 'https://...',
-            // 'johnny' => 'https://...',
-            // 'yuta' => 'https://...',
-            // 'doyoung' => 'https://...',
-            // 'jaehyun' => 'https://...',
-            // 'jungwoo' => 'https://...',
-            // 'kangin' => 'https://...',
-            // 'sungmin' => 'https://...',
-        ];
-
         $getGenerationLabel = function ($group) {
             if (!empty($group->generation)) {
                 return trim((string) $group->generation);
@@ -82,111 +70,112 @@
             return !($item->is_sub_unit ?? false) && ($allSoloArtist || ($item->artists->count() === 1 && $hasSoloArtist));
         };
 
-        $normalizeArtistName = function ($name) {
+        $normalizeName = function ($name) {
             $clean = strtolower(trim((string) ($name ?? '')));
             return preg_replace('/[^a-z0-9]+/', '', $clean) ?? '';
         };
 
-        // Indeks semua file gambar di dalam public/ berdasarkan nama file (basename)
-        $publicFilesByBasename = [];
-        $publicBaseDir = realpath(public_path()) ?: public_path();
-        $allowedImgExt = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'];
-        if (is_dir($publicBaseDir)) {
-            $iterator = new \RecursiveIteratorIterator(
-                new \RecursiveDirectoryIterator($publicBaseDir, \FilesystemIterator::SKIP_DOTS)
-            );
-            foreach ($iterator as $fileInfo) {
-                if (!$fileInfo->isFile()) {
+        $makeFallbackAvatar = function ($label) {
+            $safeLabel = trim((string) ($label ?? 'Artis'));
+            if ($safeLabel === '') {
+                $safeLabel = 'Artis';
+            }
+            return 'https://ui-avatars.com/api/?name=' . urlencode($safeLabel) . '&background=fce7f3&color=e11d48&size=200';
+        };
+
+        // Bangun indeks file lokal di public/ agar nama file apapun tetap ketemu path aslinya
+        $publicFileIndex = [];
+        if (is_dir(public_path())) {
+            $scanDirs = [
+                public_path(),
+                public_path('storage'),
+                public_path('uploads'),
+                public_path('images'),
+                public_path('img'),
+                public_path('photos'),
+                public_path('artists'),
+            ];
+            foreach ($scanDirs as $dir) {
+                if (!is_dir($dir)) {
                     continue;
                 }
-                $ext = strtolower($fileInfo->getExtension());
-                if (!in_array($ext, $allowedImgExt, true)) {
-                    continue;
-                }
-                $relPath = str_replace('\\', '/', substr($fileInfo->getPathname(), strlen($publicBaseDir)));
-                $relPath = ltrim($relPath, '/');
-                $baseKey = strtolower($fileInfo->getFilename());
-                if (!isset($publicFilesByBasename[$baseKey])) {
-                    $publicFilesByBasename[$baseKey] = $relPath;
+                $iterator = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)
+                );
+                foreach ($iterator as $fileInfo) {
+                    if (!$fileInfo->isFile()) {
+                        continue;
+                    }
+                    $fullPath = $fileInfo->getPathname();
+                    $relPath = ltrim(str_replace(['\\', public_path()], ['/', ''], $fullPath), '/');
+                    $baseLower = strtolower($fileInfo->getFilename());
+                    if (!isset($publicFileIndex[$baseLower])) {
+                        $publicFileIndex[$baseLower] = $relPath;
+                    }
                 }
             }
         }
 
-        $resolvePhotoUrl = function ($rawPhoto) use ($publicBaseDir, $publicFilesByBasename) {
+        $formatImageSrc = function ($rawPhoto) use ($publicFileIndex) {
             $val = trim((string) ($rawPhoto ?? ''));
-            if ($val === '' || str_contains(strtolower($val), 'ui-avatars.com')) {
+            if ($val === '') {
                 return null;
             }
-            if (str_starts_with($val, 'data:image')) {
+            if (str_starts_with($val, 'http://') || str_starts_with($val, 'https://') || str_starts_with($val, 'data:image')) {
                 return $val;
             }
 
-            if (str_starts_with($val, 'http://') || str_starts_with($val, 'https://')) {
-                $parsedPath = parse_url($val, PHP_URL_PATH);
-                if (!empty($parsedPath)) {
-                    $relFromUrl = ltrim($parsedPath, '/');
-                    $fullFromUrl = $publicBaseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relFromUrl);
-                    if (is_file($fullFromUrl)) {
-                        return asset($relFromUrl) . '?v=' . @filemtime($fullFromUrl);
-                    }
-                    $baseKey = strtolower(basename($relFromUrl));
-                    if ($baseKey !== '' && isset($publicFilesByBasename[$baseKey])) {
-                        $foundRel = $publicFilesByBasename[$baseKey];
-                        $fullFound = $publicBaseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $foundRel);
-                        return asset($foundRel) . '?v=' . @filemtime($fullFound);
-                    }
-                }
-                return $val;
+            $trimmed = ltrim(str_replace('\\', '/', $val), '/');
+
+            if (is_file(public_path($trimmed))) {
+                return asset($trimmed);
             }
 
-            $trimmed = ltrim($val, '/');
-            $candidates = [
-                $trimmed,
-                !str_starts_with($trimmed, 'storage/') ? 'storage/' . $trimmed : null,
-                !str_starts_with($trimmed, 'uploads/') ? 'uploads/' . $trimmed : null,
-            ];
-
-            foreach ($candidates as $cand) {
-                if (!$cand) {
-                    continue;
-                }
-                $fullCand = $publicBaseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $cand);
-                if (is_file($fullCand)) {
-                    return asset($cand) . '?v=' . @filemtime($fullCand);
+            foreach ([
+                'storage/' . $trimmed,
+                'uploads/' . $trimmed,
+                'images/' . $trimmed,
+                'img/' . $trimmed,
+                'photos/' . $trimmed,
+                'artists/' . $trimmed,
+                'storage/artists/' . $trimmed,
+                'uploads/artists/' . $trimmed,
+            ] as $candidate) {
+                if (is_file(public_path($candidate))) {
+                    return asset($candidate);
                 }
             }
 
-            $baseKey = strtolower(basename($trimmed));
-            if ($baseKey !== '' && isset($publicFilesByBasename[$baseKey])) {
-                $foundRel = $publicFilesByBasename[$baseKey];
-                $fullFound = $publicBaseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $foundRel);
-                return asset($foundRel) . '?v=' . @filemtime($fullFound);
+            $baseLower = strtolower(basename($trimmed));
+            if ($baseLower !== '' && isset($publicFileIndex[$baseLower])) {
+                return asset($publicFileIndex[$baseLower]);
             }
 
-            return null;
+            return asset($trimmed);
         };
 
-        $extractRawArtistPhoto = function ($artist) use ($resolvePhotoUrl) {
-            if (!is_object($artist)) {
+        $extractRawPhoto = function ($model) {
+            if (!is_object($model)) {
                 return null;
             }
-            $fields = ['photo', 'photo_url', 'image', 'image_url', 'avatar', 'avatar_url', 'picture', 'thumbnail'];
+            $fields = [
+                'photo_url', 'photo', 'image', 'avatar',
+                'image_url', 'avatar_url', 'picture', 'thumbnail',
+                'foto', 'foto_url', 'gambar', 'gambar_url',
+            ];
             foreach ($fields as $field) {
-                $val = $artist->{$field} ?? null;
+                $val = $model->{$field} ?? null;
                 if (is_string($val) && trim($val) !== '') {
-                    $resolved = $resolvePhotoUrl($val);
-                    if ($resolved) {
-                        return $resolved;
-                    }
+                    return trim($val);
                 }
             }
-            if (method_exists($artist, 'getAttributes')) {
-                foreach ($artist->getAttributes() as $key => $val) {
-                    if (is_string($val) && trim($val) !== '' && (str_contains($key, 'photo') || str_contains($key, 'image') || str_contains($key, 'avatar'))) {
-                        $resolved = $resolvePhotoUrl($val);
-                        if ($resolved) {
-                            return $resolved;
-                        }
+            if (method_exists($model, 'getAttributes')) {
+                foreach ($model->getAttributes() as $key => $val) {
+                    if (is_string($val) && trim($val) !== '' && (
+                        str_contains($key, 'photo') || str_contains($key, 'image') ||
+                        str_contains($key, 'avatar') || str_contains($key, 'foto') || str_contains($key, 'gambar')
+                    )) {
+                        return trim($val);
                     }
                 }
             }
@@ -205,95 +194,111 @@
             });
         })->sortBy('debut_timestamp')->values();
 
-        // Kumpulkan foto yang valid berdasarkan nama artis (exact, normalized, dan manual)
+        // Kumpulkan foto berdasarkan nama agar tab lain ikut terisi jika ada foto yang cocok
         $photoByExactName = [];
         $photoByNormalizedName = [];
 
-        foreach ($manualArtistPhotos as $mKey => $mUrl) {
-            $resolvedManual = $resolvePhotoUrl($mUrl);
-            if ($resolvedManual) {
-                $cleanMKey = $normalizeArtistName($mKey);
-                if ($cleanMKey !== '') {
-                    $photoByNormalizedName[$cleanMKey] = $resolvedManual;
+        foreach ($allSortedEntries as $grp) {
+            foreach ($grp->artists as $art) {
+                $src = $formatImageSrc($extractRawPhoto($art));
+                if (!$src) {
+                    continue;
+                }
+                foreach ([$art->stage_name ?? null, $art->name ?? null, $art->birth_name ?? null] as $rawName) {
+                    $exactKey = strtolower(trim((string) $rawName));
+                    $normKey = $normalizeName($rawName);
+                    if ($exactKey !== '' && !isset($photoByExactName[$exactKey])) {
+                        $photoByExactName[$exactKey] = $src;
+                    }
+                    if ($normKey !== '' && !isset($photoByNormalizedName[$normKey])) {
+                        $photoByNormalizedName[$normKey] = $src;
+                    }
                 }
             }
         }
 
         foreach ($allSortedEntries as $grp) {
-            foreach ($grp->artists as $art) {
-                $resolved = $extractRawArtistPhoto($art);
-                if (!$resolved) {
-                    continue;
-                }
-                foreach ([$art->stage_name ?? null, $art->name ?? null] as $rawName) {
-                    $exactKey = strtolower(trim((string) $rawName));
-                    $normKey = $normalizeArtistName($rawName);
-                    if ($exactKey !== '' && !isset($photoByExactName[$exactKey])) {
-                        $photoByExactName[$exactKey] = $resolved;
-                    }
-                    if ($normKey !== '' && !isset($photoByNormalizedName[$normKey])) {
-                        $photoByNormalizedName[$normKey] = $resolved;
-                    }
-                }
+            $grpSrc = $formatImageSrc($extractRawPhoto($grp));
+            if (!$grpSrc) {
+                continue;
+            }
+            $exactGrp = strtolower(trim((string) ($grp->name ?? '')));
+            $normGrp = $normalizeName($grp->name ?? '');
+            if ($exactGrp !== '' && !isset($photoByExactName[$exactGrp])) {
+                $photoByExactName[$exactGrp] = $grpSrc;
+            }
+            if ($normGrp !== '' && !isset($photoByNormalizedName[$normGrp])) {
+                $photoByNormalizedName[$normGrp] = $grpSrc;
             }
         }
 
-        $getArtistPhoto = function ($artist, $fallbackUrl = null) use (
-            $extractRawArtistPhoto,
-            $normalizeArtistName,
-            $photoByExactName,
-            $photoByNormalizedName
-        ) {
-            $direct = $extractRawArtistPhoto($artist);
-            if ($direct) {
-                return $direct;
-            }
-
-            foreach ([$artist->stage_name ?? null, $artist->name ?? null] as $rawName) {
+        $findSharedPhotoByName = function ($artist) use ($normalizeName, $photoByExactName, $photoByNormalizedName) {
+            foreach ([$artist->stage_name ?? null, $artist->name ?? null, $artist->birth_name ?? null] as $rawName) {
                 $exactKey = strtolower(trim((string) $rawName));
                 if ($exactKey !== '' && isset($photoByExactName[$exactKey])) {
                     return $photoByExactName[$exactKey];
                 }
             }
 
-            foreach ([$artist->stage_name ?? null, $artist->name ?? null] as $rawName) {
-                $normKey = $normalizeArtistName($rawName);
+            foreach ([$artist->stage_name ?? null, $artist->name ?? null, $artist->birth_name ?? null] as $rawName) {
+                $normKey = $normalizeName($rawName);
                 if ($normKey !== '' && isset($photoByNormalizedName[$normKey])) {
                     return $photoByNormalizedName[$normKey];
                 }
             }
 
-            if ($fallbackUrl) {
-                return $fallbackUrl;
-            }
-            $label = $artist->stage_name ?? ($artist->name ?? 'Artis');
-            return 'https://ui-avatars.com/api/?name=' . urlencode($label) . '&background=fce7f3&color=e11d48&size=200';
+            return null;
         };
 
-        $getEntityPhoto = function ($entity) use ($resolvePhotoUrl) {
-            $resolved = $resolvePhotoUrl($entity->photo ?? null);
-            if ($resolved) {
-                return $resolved;
+        $getArtistPhoto = function ($artist) use ($extractRawPhoto, $formatImageSrc, $findSharedPhotoByName, $makeFallbackAvatar) {
+            $direct = $formatImageSrc($extractRawPhoto($artist));
+            if ($direct) {
+                return $direct;
             }
-            $raw = trim((string) ($entity->photo ?? ''));
-            return $raw !== '' ? $raw : 'https://ui-avatars.com/api/?name=' . urlencode($entity->name ?? 'SM') . '&background=fce7f3&color=e11d48&size=200';
+
+            $shared = $findSharedPhotoByName($artist);
+            if ($shared) {
+                return $shared;
+            }
+
+            return $makeFallbackAvatar($artist->stage_name ?? ($artist->name ?? 'Artis'));
+        };
+
+        $getEntityPhoto = function ($entity) use ($extractRawPhoto, $formatImageSrc, $normalizeName, $photoByExactName, $photoByNormalizedName, $makeFallbackAvatar) {
+            $src = $formatImageSrc($extractRawPhoto($entity));
+            if ($src) {
+                return $src;
+            }
+
+            $exactEntity = strtolower(trim((string) ($entity->name ?? '')));
+            if ($exactEntity !== '' && isset($photoByExactName[$exactEntity])) {
+                return $photoByExactName[$exactEntity];
+            }
+
+            $normEntity = $normalizeName($entity->name ?? '');
+            if ($normEntity !== '' && isset($photoByNormalizedName[$normEntity])) {
+                return $photoByNormalizedName[$normEntity];
+            }
+
+            return $makeFallbackAvatar($entity->name ?? 'SM');
         };
 
         $sortedGroups = $allSortedEntries->filter(fn($item) => !$item->is_sub_unit_flag && !$isSoloEntry($item))->values();
         $sortedSubUnits = $allSortedEntries->filter(fn($item) => $item->is_sub_unit_flag)->values();
         $sortedSolos = $allSortedEntries->filter(fn($item) => $isSoloEntry($item))->values();
 
-        // Semua kemunculan artis (tetap dipakai untuk pencocokan bias & deduplikasi)
-        $allArtistOccurrences = $allSortedEntries->flatMap(function ($group) use ($isSoloEntry, $getArtistPhoto, $extractRawArtistPhoto) {
+        $allArtistOccurrences = $allSortedEntries->flatMap(function ($group) use ($isSoloEntry, $getArtistPhoto, $extractRawPhoto, $formatImageSrc, $findSharedPhotoByName) {
             $entryIsSolo = $isSoloEntry($group);
-            return $group->artists->map(function ($artist) use ($group, $entryIsSolo, $getArtistPhoto, $extractRawArtistPhoto) {
+            return $group->artists->map(function ($artist) use ($group, $entryIsSolo, $getArtistPhoto, $extractRawPhoto, $formatImageSrc, $findSharedPhotoByName) {
+                $rawPhoto = $extractRawPhoto($artist);
+                $resolvedPhoto = $getArtistPhoto($artist);
                 $occ = new \stdClass();
                 $occ->id = $artist->id ?? null;
                 $occ->name = $artist->name ?? null;
                 $occ->stage_name = $artist->stage_name ?? ($artist->name ?? 'Artis');
                 $occ->birth_name = $artist->birth_name ?? $occ->stage_name;
                 $occ->position = $artist->position ?? 'Member';
-                $occ->photo = $artist->photo ?? null;
+                $occ->photo = $rawPhoto;
                 $occ->is_solo = (bool) ($artist->is_solo ?? false);
                 $occ->group_name = $group->name;
                 $occ->group_id = $group->id;
@@ -302,17 +307,16 @@
                 $occ->status_label = $group->status_label;
                 $occ->is_sub_unit_flag = $group->is_sub_unit_flag;
                 $occ->is_solo_flag = (bool) ($artist->is_solo ?? false) || $entryIsSolo;
-                $occ->has_valid_direct_photo = $extractRawArtistPhoto($artist) !== null;
-                $occ->resolved_photo = $getArtistPhoto($artist);
+                $occ->has_valid_direct_photo = $formatImageSrc($rawPhoto) !== null || $findSharedPhotoByName($artist) !== null;
+                $occ->resolved_photo = $resolvedPhoto;
                 return $occ;
             });
         });
 
-        // Deduplikasi daftar artis untuk tab Artis: 1 nama = 1 kartu artis
         $uniqueArtistsMap = [];
         foreach ($allArtistOccurrences as $occ) {
             $displayName = trim((string) ($occ->stage_name ?? $occ->name ?? 'Artis'));
-            $dedupKey = $normalizeArtistName($displayName);
+            $dedupKey = $normalizeName($displayName);
             if ($dedupKey === '') {
                 $dedupKey = 'artist_' . ($occ->id ?? spl_object_id($occ));
             }
@@ -409,7 +413,7 @@
                 if ($isDirectMatch || $isKeywordMatch) {
                     $rawPhoto = $art->resolved_photo ?? ($art->photo ?? null);
                     if (!empty($rawPhoto)) {
-                        $biasPhotoUrl = str_starts_with($rawPhoto, 'http') ? $rawPhoto : asset($rawPhoto);
+                        $biasPhotoUrl = $formatImageSrc($rawPhoto);
                         $matchedBiasLabel = $art->stage_name ?? $userBiasText;
                         break;
                     }
@@ -420,9 +424,10 @@
                 foreach ($allSortedEntries as $grpItem) {
                     $gName = strtolower(trim((string) ($grpItem->name ?? '')));
                     if ($gName !== '' && ($biasLower === $gName || str_contains($biasLower, $gName) || str_contains($gName, $biasLower))) {
-                        $rawPhoto = $grpItem->photo ?? null;
-                        if (!empty($rawPhoto)) {
-                            $biasPhotoUrl = str_starts_with($rawPhoto, 'http') ? $rawPhoto : asset($rawPhoto);
+                        $rawPhoto = $extractRawPhoto($grpItem);
+                        $resolvedGrpBias = $formatImageSrc($rawPhoto);
+                        if ($resolvedGrpBias) {
+                            $biasPhotoUrl = $resolvedGrpBias;
                             $matchedBiasLabel = $grpItem->name;
                             break;
                         }
@@ -437,33 +442,17 @@
         if ($activeUser) {
             $rawAvatar = trim((string) ($activeUser->getRawOriginal('avatar') ?? $activeUser->avatar ?? ''));
             if ($rawAvatar !== '') {
-                if (str_starts_with($rawAvatar, 'http://') || str_starts_with($rawAvatar, 'https://')) {
-                    $parsedPath = parse_url($rawAvatar, PHP_URL_PATH);
-                    if (!empty($parsedPath) && str_contains($parsedPath, '/uploads/')) {
-                        $relPath = ltrim(substr($parsedPath, strpos($parsedPath, 'uploads/')), '/');
-                        if (is_file(public_path($relPath))) {
-                            $userAvatarUrl = asset($relPath) . '?v=' . filemtime(public_path($relPath));
-                        }
-                    } else {
-                        $userAvatarUrl = $rawAvatar;
-                    }
-                } else {
-                    $cleanRel = ltrim($rawAvatar, '/');
-                    $fullFile = public_path($cleanRel);
-                    if (is_file($fullFile)) {
-                        $userAvatarUrl = asset($cleanRel) . '?v=' . filemtime($fullFile);
-                    }
-                }
+                $userAvatarUrl = $formatImageSrc($rawAvatar);
             }
         }
     @endphp
 
     @if($showBiasRightPane)
-        <!-- Area Foto Bias di Sisi Kanan (Ukuran Tetap Lega, Tajam, & Gradasi Rapi) -->
         <div aria-hidden="true"
              class="pointer-events-none fixed inset-y-0 right-0 w-full sm:w-[45vw] md:w-[38vw] lg:w-[33vw] z-0 overflow-hidden select-none">
             <img src="{{ $biasPhotoUrl }}"
                  alt="{{ $matchedBiasLabel }}"
+                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($matchedBiasLabel) }}';"
                  class="w-full h-full object-cover object-top opacity-100 contrast-105 saturate-105 transition-all duration-500"
                  style="-webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 14%, rgba(0, 0, 0, 0.92) 28%, rgba(0, 0, 0, 1) 42%); mask-image: linear-gradient(to right, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 14%, rgba(0, 0, 0, 0.92) 28%, rgba(0, 0, 0, 1) 42%);">
             <div class="absolute bottom-4 left-6 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur-xs border border-pink-200 text-xs font-bold text-rose-600 shadow-sm">
@@ -474,7 +463,6 @@
 
     <div class="relative z-10 space-y-7 {{ $showBiasRightPane ? 'w-full lg:w-[63vw] max-w-5xl lg:ml-8 xl:ml-12 mr-auto' : 'max-w-6xl mx-auto' }}">
 
-        <!-- Header Dashboard: Judul di Kiri + Profil/Login & Titik Tiga di Kanan -->
         <div class="flex flex-wrap justify-between items-center gap-4 bg-white p-6 rounded-2xl shadow border border-pink-200">
             <div>
                 <h1 class="text-2xl font-black text-rose-600">SM Entertainment Database</h1>
@@ -486,7 +474,9 @@
                 <a href="{{ route('users.edit', auth()->id()) }}" class="flex items-center gap-2 bg-pink-100 hover:bg-pink-200 p-1.5 pr-3.5 rounded-full transition" title="Pengaturan Akun">
                     <div class="w-9 h-9 rounded-full bg-rose-500 text-white font-bold flex items-center justify-center text-sm shadow overflow-hidden">
                         @if($userAvatarUrl)
-                            <img src="{{ $userAvatarUrl }}" alt="Avatar" class="w-full h-full object-cover">
+                            <img src="{{ $userAvatarUrl }}" alt="Avatar"
+                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar(auth()->user()->name) }}';"
+                                 class="w-full h-full object-cover">
                         @else
                             {{ strtoupper(substr(auth()->user()->name, 0, 1)) }}
                         @endif
@@ -500,7 +490,6 @@
                 @endauth
 
                 @auth
-                <!-- Dropdown Titik Tiga di Sebelah Kanan Pinggir Profil -->
                 <div class="relative">
                     <button type="button"
                             id="kpopMenuBtn"
@@ -576,11 +565,9 @@
             </div>
         </div>
 
-        <!-- Judul Bagian -> Kotak Pencarian Panjang -> Tab Grup, Sub Unit, Solo & Artis -->
         <div class="space-y-3">
             <h2 class="text-lg font-bold text-slate-700">Daftar Grup, Sub Unit, Solo &amp; Artis SM Entertainment</h2>
 
-            <!-- Kotak Pencarian Memanjang -->
             <div class="relative w-full">
                 <input type="text"
                        id="kpopSearchInput"
@@ -596,7 +583,6 @@
                 </button>
             </div>
 
-            <!-- Switcher Grup, Sub Unit, Solo & Artis di Bawah Pencarian -->
             <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                 <div class="inline-flex flex-wrap items-center bg-white p-1 rounded-2xl border border-pink-200 shadow-sm">
                     <button type="button" id="btnTabGrup" onclick="switchKpopTab('grup')"
@@ -619,7 +605,6 @@
             </div>
         </div>
 
-        <!-- SECTION 1: Tampilan Data Grup -->
         <div id="sectionGrup" class="space-y-6">
             @forelse($sortedGroups as $group)
                 @php
@@ -630,10 +615,11 @@
                 <div class="group-card bg-white rounded-2xl shadow border border-pink-100 p-6 space-y-6"
                      data-search="{{ $groupSearchText }}">
 
-                    <!-- Header Grup -->
                     <div class="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                         <div class="flex items-center gap-4">
-                            <img src="{{ $getEntityPhoto($group) }}" alt="{{ $group->name }}" class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
+                            <img src="{{ $getEntityPhoto($group) }}" alt="{{ $group->name }}"
+                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($group->name) }}';"
+                                 class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
                             <div>
                                 <div class="flex flex-wrap items-center gap-2">
                                     <h3 class="text-xl font-black text-slate-800">{{ $group->name }}</h3>
@@ -662,10 +648,8 @@
                         @endauth
                     </div>
 
-                    <!-- Grid Member & Album -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
 
-                        <!-- Daftar Member -->
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Member / Artis</h4>
                             <div class="grid grid-cols-2 gap-3">
@@ -677,7 +661,9 @@
                                     <a href="{{ route('kpop.artists.show', $artist->id) }}"
                                        data-artist-name="{{ $artistStage }}"
                                        class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-pink-100 hover:border-rose-300 shadow-sm transition">
-                                        <img src="{{ $artistImg }}" alt="{{ $artistStage }}" class="artist-avatar-img w-10 h-10 rounded-full object-cover">
+                                        <img src="{{ $artistImg }}" alt="{{ $artistStage }}"
+                                             onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($artistStage) }}';"
+                                             class="artist-avatar-img w-10 h-10 rounded-full object-cover">
                                         <div class="min-w-0">
                                             <div class="flex items-center gap-1.5 flex-wrap">
                                                 <p class="text-xs font-bold text-slate-800 truncate">{{ $artistStage }}</p>
@@ -694,7 +680,6 @@
                             </div>
                         </div>
 
-                        <!-- Daftar Album -->
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Album</h4>
                             <div class="space-y-2">
@@ -723,7 +708,6 @@
             </div>
         </div>
 
-        <!-- SECTION 2: Tampilan Data Sub Unit -->
         <div id="sectionSubUnit" class="hidden space-y-6">
             @forelse($sortedSubUnits as $subUnit)
                 @php
@@ -734,10 +718,11 @@
                 <div class="subunit-card bg-white rounded-2xl shadow border border-pink-100 p-6 space-y-6"
                      data-search="{{ $subUnitSearchText }}">
 
-                    <!-- Header Sub Unit -->
                     <div class="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                         <div class="flex items-center gap-4">
-                            <img src="{{ $getEntityPhoto($subUnit) }}" alt="{{ $subUnit->name }}" class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
+                            <img src="{{ $getEntityPhoto($subUnit) }}" alt="{{ $subUnit->name }}"
+                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($subUnit->name) }}';"
+                                 class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
                             <div>
                                 <div class="flex flex-wrap items-center gap-2">
                                     <h3 class="text-xl font-black text-slate-800">{{ $subUnit->name }}</h3>
@@ -769,10 +754,8 @@
                         @endauth
                     </div>
 
-                    <!-- Grid Member & Album -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
 
-                        <!-- Daftar Member -->
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Member / Artis</h4>
                             <div class="grid grid-cols-2 gap-3">
@@ -784,7 +767,9 @@
                                     <a href="{{ route('kpop.artists.show', $artist->id) }}"
                                        data-artist-name="{{ $artistStage }}"
                                        class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-pink-100 hover:border-rose-300 shadow-sm transition">
-                                        <img src="{{ $artistImg }}" alt="{{ $artistStage }}" class="artist-avatar-img w-10 h-10 rounded-full object-cover">
+                                        <img src="{{ $artistImg }}" alt="{{ $artistStage }}"
+                                             onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($artistStage) }}';"
+                                             class="artist-avatar-img w-10 h-10 rounded-full object-cover">
                                         <div class="min-w-0">
                                             <div class="flex items-center gap-1.5 flex-wrap">
                                                 <p class="text-xs font-bold text-slate-800 truncate">{{ $artistStage }}</p>
@@ -801,7 +786,6 @@
                             </div>
                         </div>
 
-                        <!-- Daftar Album -->
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Album</h4>
                             <div class="space-y-2">
@@ -830,7 +814,6 @@
             </div>
         </div>
 
-        <!-- SECTION 2B: Tampilan Data Solo -->
         <div id="sectionSolo" class="hidden space-y-6">
             @forelse($sortedSolos as $solo)
                 @php
@@ -841,10 +824,11 @@
                 <div class="solo-card bg-white rounded-2xl shadow border border-pink-100 p-6 space-y-6"
                      data-search="{{ $soloSearchText }}">
 
-                    <!-- Header Solo -->
                     <div class="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                         <div class="flex items-center gap-4">
-                            <img src="{{ $getEntityPhoto($solo) }}" alt="{{ $solo->name }}" class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
+                            <img src="{{ $getEntityPhoto($solo) }}" alt="{{ $solo->name }}"
+                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($solo->name) }}';"
+                                 class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
                             <div>
                                 <div class="flex flex-wrap items-center gap-2">
                                     <h3 class="text-xl font-black text-slate-800">{{ $solo->name }}</h3>
@@ -876,10 +860,8 @@
                         @endauth
                     </div>
 
-                    <!-- Grid Artis Solo & Album -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
 
-                        <!-- Daftar Artis Solo -->
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Profil Artis Solo</h4>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -891,7 +873,9 @@
                                     <a href="{{ route('kpop.artists.show', $artist->id) }}"
                                        data-artist-name="{{ $artistStage }}"
                                        class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-pink-100 hover:border-rose-300 shadow-sm transition">
-                                        <img src="{{ $artistImg }}" alt="{{ $artistStage }}" class="artist-avatar-img w-10 h-10 rounded-full object-cover">
+                                        <img src="{{ $artistImg }}" alt="{{ $artistStage }}"
+                                             onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($artistStage) }}';"
+                                             class="artist-avatar-img w-10 h-10 rounded-full object-cover">
                                         <div>
                                             <p class="text-xs font-bold text-slate-800">{{ $artistStage }}</p>
                                             <p class="text-[10px] text-slate-500">{{ $artist->position }} &bull; Solo</p>
@@ -903,7 +887,6 @@
                             </div>
                         </div>
 
-                        <!-- Daftar Album -->
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Album</h4>
                             <div class="space-y-2">
@@ -932,7 +915,6 @@
             </div>
         </div>
 
-        <!-- SECTION 3: Tampilan Daftar Artis (1 Nama = 1 Artis) -->
         <div id="sectionArtis" class="hidden space-y-4">
             @if($uniqueArtists->isEmpty())
                 <div class="bg-white rounded-2xl shadow border border-pink-100 p-8 text-center text-slate-400 text-sm">
@@ -964,6 +946,7 @@
                                 data-photo="{{ $artistPhoto }}"
                                 class="artist-card w-full text-left bg-white hover:bg-pink-50/40 rounded-2xl shadow border border-pink-100 hover:border-rose-300 p-5 flex items-start gap-4 transition cursor-pointer">
                             <img src="{{ $artistPhoto }}" alt="{{ $stageName }}"
+                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($stageName) }}';"
                                  class="artist-avatar-img w-24 h-24 rounded-2xl object-cover border-2 border-pink-100 shadow-sm shrink-0">
 
                             <div class="flex-1 min-w-0 space-y-1.5">
@@ -1006,7 +989,6 @@
 
     </div>
 
-    <!-- Modal Ringkas Artis -->
     <div id="artistQuickModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
         <div class="bg-white rounded-3xl max-w-2xl w-full p-6 md:p-8 shadow-xl border border-pink-200 relative">
             <button type="button" onclick="closeArtistQuickModal()"
@@ -1016,6 +998,7 @@
 
             <div class="flex flex-col sm:flex-row items-center sm:items-start gap-6">
                 <img id="quickModalPhoto" src="" alt=""
+                     onerror="this.onerror=null;this.src='https://ui-avatars.com/api/?name=' + encodeURIComponent(this.alt || 'Artis') + '&background=fce7f3&color=e11d48&size=200';"
                      class="w-40 h-48 sm:w-44 sm:h-52 rounded-2xl object-cover shadow-sm shrink-0">
 
                 <div class="flex-1 space-y-3 text-center sm:text-left pt-1">
@@ -1043,51 +1026,6 @@
 
     <script>
         let activeKpopTab = 'grup';
-
-        function normalizeNameKey(raw) {
-            return (raw || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-        }
-
-        function isRealArtistPhotoSrc(src) {
-            if (!src) return false;
-            return !src.toLowerCase().includes('ui-avatars.com');
-        }
-
-        function syncDuplicateArtistPhotos() {
-            const photoMap = new Map();
-
-            document.querySelectorAll('.artist-card').forEach(card => {
-                const nameKey = normalizeNameKey(card.dataset.stageName);
-                const img = card.querySelector('img.artist-avatar-img');
-                if (nameKey && img && img.src && isRealArtistPhotoSrc(img.src) && !photoMap.has(nameKey)) {
-                    photoMap.set(nameKey, img.src);
-                }
-            });
-
-            document.querySelectorAll('[data-artist-name]').forEach(el => {
-                const nameKey = normalizeNameKey(el.dataset.artistName);
-                const img = el.querySelector('img');
-                if (nameKey && img && photoMap.has(nameKey)) {
-                    const matchedSrc = photoMap.get(nameKey);
-                    if (img.src !== matchedSrc) {
-                        img.src = matchedSrc;
-                    }
-                }
-            });
-
-            document.querySelectorAll('.artist-card').forEach(card => {
-                const nameKey = normalizeNameKey(card.dataset.stageName);
-                const img = card.querySelector('img.artist-avatar-img');
-                if (nameKey && img && photoMap.has(nameKey)) {
-                    const matchedSrc = photoMap.get(nameKey);
-                    img.src = matchedSrc;
-                    card.dataset.photo = matchedSrc;
-                }
-            });
-        }
-
-        document.addEventListener('DOMContentLoaded', syncDuplicateArtistPhotos);
-        window.addEventListener('load', syncDuplicateArtistPhotos);
 
         function toggleKpopMenu(event) {
             event.stopPropagation();
@@ -1134,7 +1072,6 @@
                 }
             });
 
-            syncDuplicateArtistPhotos();
             applyKpopSearch();
         }
 
@@ -1181,7 +1118,6 @@
         }
 
         function openArtistQuickModal(button) {
-            syncDuplicateArtistPhotos();
             const d = button.dataset;
             const soloTag = d.isSolo === '1' ? 'Solo • ' : '';
 
