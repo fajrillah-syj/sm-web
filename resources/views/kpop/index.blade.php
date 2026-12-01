@@ -83,8 +83,8 @@
             return 'https://ui-avatars.com/api/?name=' . urlencode($safeLabel) . '&background=fce7f3&color=e11d48&size=200';
         };
 
-        // Bangun indeks file lokal di public/ agar nama file apapun tetap ketemu path aslinya
-        $publicFileIndex = [];
+        $publicFileByFullName = [];
+        $publicFileByStem = [];
         if (is_dir(public_path())) {
             $scanDirs = [
                 public_path(),
@@ -94,6 +94,7 @@
                 public_path('img'),
                 public_path('photos'),
                 public_path('artists'),
+                public_path('avatars'),
             ];
             foreach ($scanDirs as $dir) {
                 if (!is_dir($dir)) {
@@ -108,27 +109,45 @@
                     }
                     $fullPath = $fileInfo->getPathname();
                     $relPath = ltrim(str_replace(['\\', public_path()], ['/', ''], $fullPath), '/');
-                    $baseLower = strtolower($fileInfo->getFilename());
-                    if (!isset($publicFileIndex[$baseLower])) {
-                        $publicFileIndex[$baseLower] = $relPath;
+                    $fileNameLower = strtolower($fileInfo->getFilename());
+                    $stemLower = strtolower(pathinfo($fileInfo->getFilename(), PATHINFO_FILENAME));
+
+                    if (!isset($publicFileByFullName[$fileNameLower])) {
+                        $publicFileByFullName[$fileNameLower] = $relPath;
+                    }
+                    if ($stemLower !== '' && !isset($publicFileByStem[$stemLower])) {
+                        $publicFileByStem[$stemLower] = $relPath;
                     }
                 }
             }
         }
 
-        $formatImageSrc = function ($rawPhoto) use ($publicFileIndex) {
+        $appendVersionParam = function ($url, $localFilePath = null) {
+            if (empty($url)) {
+                return null;
+            }
+            $ver = time();
+            if ($localFilePath && is_file($localFilePath)) {
+                $ver = filemtime($localFilePath) ?: $ver;
+            }
+            $sep = str_contains($url, '?') ? '&' : '?';
+            return $url . $sep . 'v=' . $ver;
+        };
+
+        $formatImageSrc = function ($rawPhoto, $bustCache = false) use ($publicFileByFullName, $publicFileByStem, $appendVersionParam) {
             $val = trim((string) ($rawPhoto ?? ''));
             if ($val === '') {
                 return null;
             }
             if (str_starts_with($val, 'http://') || str_starts_with($val, 'https://') || str_starts_with($val, 'data:image')) {
-                return $val;
+                return $bustCache ? $appendVersionParam($val) : $val;
             }
 
             $trimmed = ltrim(str_replace('\\', '/', $val), '/');
 
             if (is_file(public_path($trimmed))) {
-                return asset($trimmed);
+                $url = asset($trimmed);
+                return $bustCache ? $appendVersionParam($url, public_path($trimmed)) : $url;
             }
 
             foreach ([
@@ -138,20 +157,47 @@
                 'img/' . $trimmed,
                 'photos/' . $trimmed,
                 'artists/' . $trimmed,
+                'avatars/' . $trimmed,
                 'storage/artists/' . $trimmed,
+                'storage/avatars/' . $trimmed,
                 'uploads/artists/' . $trimmed,
+                'uploads/avatars/' . $trimmed,
             ] as $candidate) {
                 if (is_file(public_path($candidate))) {
-                    return asset($candidate);
+                    $url = asset($candidate);
+                    return $bustCache ? $appendVersionParam($url, public_path($candidate)) : $url;
                 }
             }
 
-            $baseLower = strtolower(basename($trimmed));
-            if ($baseLower !== '' && isset($publicFileIndex[$baseLower])) {
-                return asset($publicFileIndex[$baseLower]);
+            if (class_exists('\Illuminate\Support\Facades\Storage')) {
+                try {
+                    $diskPath = preg_replace('#^storage/#', '', $trimmed);
+                    if (\Illuminate\Support\Facades\Storage::disk('public')->exists($diskPath)) {
+                        $url = \Illuminate\Support\Facades\Storage::url($diskPath);
+                        $absStoragePath = storage_path('app/public/' . $diskPath);
+                        return $bustCache ? $appendVersionParam($url, $absStoragePath) : $url;
+                    }
+                } catch (\Throwable $e) {
+                }
             }
 
-            return asset($trimmed);
+            $baseName = basename($trimmed);
+            $baseLower = strtolower($baseName);
+            $stemLower = strtolower(pathinfo($baseName, PATHINFO_FILENAME));
+
+            if ($baseLower !== '' && isset($publicFileByFullName[$baseLower])) {
+                $matchedRel = $publicFileByFullName[$baseLower];
+                $url = asset($matchedRel);
+                return $bustCache ? $appendVersionParam($url, public_path($matchedRel)) : $url;
+            }
+            if ($stemLower !== '' && isset($publicFileByStem[$stemLower])) {
+                $matchedRel = $publicFileByStem[$stemLower];
+                $url = asset($matchedRel);
+                return $bustCache ? $appendVersionParam($url, public_path($matchedRel)) : $url;
+            }
+
+            $fallbackUrl = asset($trimmed);
+            return $bustCache ? $appendVersionParam($fallbackUrl) : $fallbackUrl;
         };
 
         $extractRawPhoto = function ($model) {
@@ -159,9 +205,9 @@
                 return null;
             }
             $fields = [
-                'photo_url', 'photo', 'image', 'avatar',
+                'photo_url', 'photo', 'photo_path', 'image', 'image_path', 'avatar', 'avatar_path',
                 'image_url', 'avatar_url', 'picture', 'thumbnail',
-                'foto', 'foto_url', 'gambar', 'gambar_url',
+                'foto', 'foto_url', 'foto_path', 'gambar', 'gambar_url', 'gambar_path',
             ];
             foreach ($fields as $field) {
                 $val = $model->{$field} ?? null;
@@ -194,7 +240,6 @@
             });
         })->sortBy('debut_timestamp')->values();
 
-        // Kumpulkan foto berdasarkan nama agar tab lain ikut terisi jika ada foto yang cocok
         $photoByExactName = [];
         $photoByNormalizedName = [];
 
@@ -376,6 +421,13 @@
         });
 
         $activeUser = auth()->user();
+        if ($activeUser && method_exists($activeUser, 'refresh')) {
+            try {
+                $activeUser->refresh();
+            } catch (\Throwable $e) {
+            }
+        }
+
         $userBiasText = trim((string) (
             ($activeUser->bias ?? null)
             ?: ($activeUser->favorite_bias ?? null)
@@ -439,10 +491,40 @@
         $showBiasRightPane = $hasSelectedBias && $biasPhotoUrl;
 
         $userAvatarUrl = null;
-        if ($activeUser) {
-            $rawAvatar = trim((string) ($activeUser->getRawOriginal('avatar') ?? $activeUser->avatar ?? ''));
-            if ($rawAvatar !== '') {
-                $userAvatarUrl = $formatImageSrc($rawAvatar);
+        if ($activeUser && !session('avatar_removed_' . $activeUser->id, false)) {
+            $rawAvatar = $extractRawPhoto($activeUser);
+            if (empty($rawAvatar) && method_exists($activeUser, 'getRawOriginal')) {
+                $rawAvatar = trim((string) ($activeUser->getRawOriginal('avatar') ?? ''));
+            }
+            if (empty($rawAvatar)) {
+                $rawAvatar = trim((string) (
+                    session('user_avatar_' . $activeUser->id, '')
+                    ?: session('avatar_' . $activeUser->id, '')
+                    ?: session('profile_photo_' . $activeUser->id, '')
+                ));
+            }
+            if (!empty($rawAvatar)) {
+                $userAvatarUrl = $formatImageSrc($rawAvatar, true);
+            }
+            if (empty($userAvatarUrl) && is_dir(public_path('uploads'))) {
+                $prefix = 'user_' . $activeUser->id . '_';
+                $matchedFiles = [];
+                foreach (scandir(public_path('uploads')) as $f) {
+                    if ($f === '.' || $f === '..') {
+                        continue;
+                    }
+                    if (str_starts_with(strtolower($f), strtolower($prefix))) {
+                        $full = public_path('uploads/' . $f);
+                        if (is_file($full)) {
+                            $matchedFiles[filemtime($full) ?: 0] = $f;
+                        }
+                    }
+                }
+                if (!empty($matchedFiles)) {
+                    krsort($matchedFiles);
+                    $latestFile = reset($matchedFiles);
+                    $userAvatarUrl = asset('uploads/' . rawurlencode($latestFile)) . '?v=' . time();
+                }
             }
         }
     @endphp
@@ -475,8 +557,11 @@
                     <div class="w-9 h-9 rounded-full bg-rose-500 text-white font-bold flex items-center justify-center text-sm shadow overflow-hidden">
                         @if($userAvatarUrl)
                             <img src="{{ $userAvatarUrl }}" alt="Avatar"
-                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar(auth()->user()->name) }}';"
+                                 onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"
                                  class="w-full h-full object-cover">
+                            <span style="display:none;" class="w-full h-full items-center justify-center">
+                                {{ strtoupper(substr(auth()->user()->name, 0, 1)) }}
+                            </span>
                         @else
                             {{ strtoupper(substr(auth()->user()->name, 0, 1)) }}
                         @endif
