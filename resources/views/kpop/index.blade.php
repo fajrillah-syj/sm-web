@@ -26,6 +26,9 @@
     @endif
 
     @php
+        $defaultMemberPhoto = 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=240&q=80';
+        $defaultGroupPhoto  = 'https://images.unsplash.com/photo-1526478806334-5fd488fcaabc?auto=format&fit=crop&w=600&q=80';
+
         $getGenerationLabel = function ($group) {
             if (!empty($group->generation)) {
                 return trim((string) $group->generation);
@@ -35,32 +38,18 @@
                 return 'Gen Tidak Diketahui';
             }
             $year = (int) date('Y', strtotime((string) $debutDate));
-            if ($year <= 0) {
-                return 'Gen Tidak Diketahui';
-            }
-            if ($year < 2003) {
-                return 'Gen 1';
-            }
-            if ($year <= 2011) {
-                return 'Gen 2';
-            }
-            if ($year <= 2017) {
-                return 'Gen 3';
-            }
-            if ($year <= 2022) {
-                return 'Gen 4';
-            }
+            if ($year <= 0) return 'Gen Tidak Diketahui';
+            if ($year < 2003) return 'Gen 1';
+            if ($year <= 2011) return 'Gen 2';
+            if ($year <= 2017) return 'Gen 3';
+            if ($year <= 2022) return 'Gen 4';
             return 'Gen 5';
         };
 
         $getStatusBadgeStyle = function ($status) {
             $normalized = strtolower(trim((string) ($status ?: 'Masih Aktif')));
-            if (str_contains($normalized, 'bubar')) {
-                return 'bg-red-100 text-red-700';
-            }
-            if (str_contains($normalized, 'keluar')) {
-                return 'bg-amber-100 text-amber-700';
-            }
+            if (str_contains($normalized, 'bubar')) return 'bg-red-100 text-red-700';
+            if (str_contains($normalized, 'keluar')) return 'bg-amber-100 text-amber-700';
             return 'bg-emerald-100 text-emerald-700';
         };
 
@@ -73,14 +62,6 @@
         $normalizeName = function ($name) {
             $clean = strtolower(trim((string) ($name ?? '')));
             return preg_replace('/[^a-z0-9]+/', '', $clean) ?? '';
-        };
-
-        $makeFallbackAvatar = function ($label) {
-            $safeLabel = trim((string) ($label ?? 'Artis'));
-            if ($safeLabel === '') {
-                $safeLabel = 'Artis';
-            }
-            return 'https://ui-avatars.com/api/?name=' . urlencode($safeLabel) . '&background=fce7f3&color=e11d48&size=200';
         };
 
         $publicFileByFullName = [];
@@ -97,16 +78,12 @@
                 public_path('avatars'),
             ];
             foreach ($scanDirs as $dir) {
-                if (!is_dir($dir)) {
-                    continue;
-                }
+                if (!is_dir($dir)) continue;
                 $iterator = new \RecursiveIteratorIterator(
                     new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)
                 );
                 foreach ($iterator as $fileInfo) {
-                    if (!$fileInfo->isFile()) {
-                        continue;
-                    }
+                    if (!$fileInfo->isFile()) continue;
                     $fullPath = $fileInfo->getPathname();
                     $relPath = ltrim(str_replace(['\\', public_path()], ['/', ''], $fullPath), '/');
                     $fileNameLower = strtolower($fileInfo->getFilename());
@@ -123,45 +100,30 @@
         }
 
         $appendVersionParam = function ($url, $localFilePath = null) {
-            if (empty($url)) {
-                return null;
-            }
-            $ver = time();
-            if ($localFilePath && is_file($localFilePath)) {
-                $ver = filemtime($localFilePath) ?: $ver;
-            }
+            if (empty($url)) return null;
+            $ver = ($localFilePath && is_file($localFilePath)) ? (filemtime($localFilePath) ?: time()) : time();
             $sep = str_contains($url, '?') ? '&' : '?';
             return $url . $sep . 'v=' . $ver;
         };
 
         $formatImageSrc = function ($rawPhoto, $bustCache = false) use ($publicFileByFullName, $publicFileByStem, $appendVersionParam) {
             $val = trim((string) ($rawPhoto ?? ''));
-            if ($val === '') {
-                return null;
-            }
+            if ($val === '') return null;
             if (str_starts_with($val, 'http://') || str_starts_with($val, 'https://') || str_starts_with($val, 'data:image')) {
                 return $bustCache ? $appendVersionParam($val) : $val;
             }
 
             $trimmed = ltrim(str_replace('\\', '/', $val), '/');
-
             if (is_file(public_path($trimmed))) {
                 $url = asset($trimmed);
                 return $bustCache ? $appendVersionParam($url, public_path($trimmed)) : $url;
             }
 
             foreach ([
-                'storage/' . $trimmed,
-                'uploads/' . $trimmed,
-                'images/' . $trimmed,
-                'img/' . $trimmed,
-                'photos/' . $trimmed,
-                'artists/' . $trimmed,
-                'avatars/' . $trimmed,
-                'storage/artists/' . $trimmed,
-                'storage/avatars/' . $trimmed,
-                'uploads/artists/' . $trimmed,
-                'uploads/avatars/' . $trimmed,
+                'storage/' . $trimmed, 'uploads/' . $trimmed, 'images/' . $trimmed,
+                'img/' . $trimmed, 'photos/' . $trimmed, 'artists/' . $trimmed,
+                'avatars/' . $trimmed, 'storage/artists/' . $trimmed, 'storage/avatars/' . $trimmed,
+                'uploads/artists/' . $trimmed, 'uploads/avatars/' . $trimmed,
             ] as $candidate) {
                 if (is_file(public_path($candidate))) {
                     $url = asset($candidate);
@@ -174,11 +136,9 @@
                     $diskPath = preg_replace('#^storage/#', '', $trimmed);
                     if (\Illuminate\Support\Facades\Storage::disk('public')->exists($diskPath)) {
                         $url = \Illuminate\Support\Facades\Storage::url($diskPath);
-                        $absStoragePath = storage_path('app/public/' . $diskPath);
-                        return $bustCache ? $appendVersionParam($url, $absStoragePath) : $url;
+                        return $bustCache ? $appendVersionParam($url, storage_path('app/public/' . $diskPath)) : $url;
                     }
-                } catch (\Throwable $e) {
-                }
+                } catch (\Throwable $e) {}
             }
 
             $baseName = basename($trimmed);
@@ -201,19 +161,14 @@
         };
 
         $extractRawPhoto = function ($model) {
-            if (!is_object($model)) {
-                return null;
-            }
-            $fields = [
+            if (!is_object($model)) return null;
+            foreach ([
                 'photo_url', 'photo', 'photo_path', 'image', 'image_path', 'avatar', 'avatar_path',
                 'image_url', 'avatar_url', 'picture', 'thumbnail',
                 'foto', 'foto_url', 'foto_path', 'gambar', 'gambar_url', 'gambar_path',
-            ];
-            foreach ($fields as $field) {
+            ] as $field) {
                 $val = $model->{$field} ?? null;
-                if (is_string($val) && trim($val) !== '') {
-                    return trim($val);
-                }
+                if (is_string($val) && trim($val) !== '') return trim($val);
             }
             if (method_exists($model, 'getAttributes')) {
                 foreach ($model->getAttributes() as $key => $val) {
@@ -245,87 +200,68 @@
 
         foreach ($allSortedEntries as $grp) {
             foreach ($grp->artists as $art) {
-                $src = $formatImageSrc($extractRawPhoto($art));
-                if (!$src) {
-                    continue;
-                }
+                $rawA = $extractRawPhoto($art);
+                if ($rawA === null || trim($rawA) === '') continue;
+                $src = $formatImageSrc($rawA);
+                if (!$src) continue;
                 foreach ([$art->stage_name ?? null, $art->name ?? null, $art->birth_name ?? null] as $rawName) {
                     $exactKey = strtolower(trim((string) $rawName));
                     $normKey = $normalizeName($rawName);
-                    if ($exactKey !== '' && !isset($photoByExactName[$exactKey])) {
-                        $photoByExactName[$exactKey] = $src;
-                    }
-                    if ($normKey !== '' && !isset($photoByNormalizedName[$normKey])) {
-                        $photoByNormalizedName[$normKey] = $src;
-                    }
+                    if ($exactKey !== '' && !isset($photoByExactName[$exactKey])) $photoByExactName[$exactKey] = $src;
+                    if ($normKey !== '' && !isset($photoByNormalizedName[$normKey])) $photoByNormalizedName[$normKey] = $src;
                 }
+            }
+        }
+
+        foreach ($publicFileByStem as $stemKey => $relFile) {
+            $cleanStem = $normalizeName($stemKey);
+            if ($cleanStem !== '' && !isset($photoByNormalizedName[$cleanStem])) {
+                $photoByNormalizedName[$cleanStem] = asset($relFile);
             }
         }
 
         foreach ($allSortedEntries as $grp) {
             $grpSrc = $formatImageSrc($extractRawPhoto($grp));
-            if (!$grpSrc) {
-                continue;
-            }
+            if (!$grpSrc) continue;
             $exactGrp = strtolower(trim((string) ($grp->name ?? '')));
             $normGrp = $normalizeName($grp->name ?? '');
-            if ($exactGrp !== '' && !isset($photoByExactName[$exactGrp])) {
-                $photoByExactName[$exactGrp] = $grpSrc;
-            }
-            if ($normGrp !== '' && !isset($photoByNormalizedName[$normGrp])) {
-                $photoByNormalizedName[$normGrp] = $grpSrc;
-            }
+            if ($exactGrp !== '' && !isset($photoByExactName[$exactGrp])) $photoByExactName[$exactGrp] = $grpSrc;
+            if ($normGrp !== '' && !isset($photoByNormalizedName[$normGrp])) $photoByNormalizedName[$normGrp] = $grpSrc;
         }
 
         $findSharedPhotoByName = function ($artist) use ($normalizeName, $photoByExactName, $photoByNormalizedName) {
             foreach ([$artist->stage_name ?? null, $artist->name ?? null, $artist->birth_name ?? null] as $rawName) {
                 $exactKey = strtolower(trim((string) $rawName));
-                if ($exactKey !== '' && isset($photoByExactName[$exactKey])) {
-                    return $photoByExactName[$exactKey];
-                }
+                if ($exactKey !== '' && isset($photoByExactName[$exactKey])) return $photoByExactName[$exactKey];
             }
-
             foreach ([$artist->stage_name ?? null, $artist->name ?? null, $artist->birth_name ?? null] as $rawName) {
                 $normKey = $normalizeName($rawName);
-                if ($normKey !== '' && isset($photoByNormalizedName[$normKey])) {
-                    return $photoByNormalizedName[$normKey];
-                }
+                if ($normKey !== '' && isset($photoByNormalizedName[$normKey])) return $photoByNormalizedName[$normKey];
             }
-
             return null;
         };
 
-        $getArtistPhoto = function ($artist) use ($extractRawPhoto, $formatImageSrc, $findSharedPhotoByName, $makeFallbackAvatar) {
+        $getArtistPhoto = function ($artist) use ($extractRawPhoto, $formatImageSrc, $findSharedPhotoByName, $defaultMemberPhoto) {
             $direct = $formatImageSrc($extractRawPhoto($artist));
-            if ($direct) {
-                return $direct;
-            }
+            if ($direct) return $direct;
 
             $shared = $findSharedPhotoByName($artist);
-            if ($shared) {
-                return $shared;
-            }
+            if ($shared) return $shared;
 
-            return $makeFallbackAvatar($artist->stage_name ?? ($artist->name ?? 'Artis'));
+            return $defaultMemberPhoto;
         };
 
-        $getEntityPhoto = function ($entity) use ($extractRawPhoto, $formatImageSrc, $normalizeName, $photoByExactName, $photoByNormalizedName, $makeFallbackAvatar) {
+        $getEntityPhoto = function ($entity) use ($extractRawPhoto, $formatImageSrc, $normalizeName, $photoByExactName, $photoByNormalizedName, $defaultGroupPhoto) {
             $src = $formatImageSrc($extractRawPhoto($entity));
-            if ($src) {
-                return $src;
-            }
+            if ($src) return $src;
 
             $exactEntity = strtolower(trim((string) ($entity->name ?? '')));
-            if ($exactEntity !== '' && isset($photoByExactName[$exactEntity])) {
-                return $photoByExactName[$exactEntity];
-            }
+            if ($exactEntity !== '' && isset($photoByExactName[$exactEntity])) return $photoByExactName[$exactEntity];
 
             $normEntity = $normalizeName($entity->name ?? '');
-            if ($normEntity !== '' && isset($photoByNormalizedName[$normEntity])) {
-                return $photoByNormalizedName[$normEntity];
-            }
+            if ($normEntity !== '' && isset($photoByNormalizedName[$normEntity])) return $photoByNormalizedName[$normEntity];
 
-            return $makeFallbackAvatar($entity->name ?? 'SM');
+            return $defaultGroupPhoto;
         };
 
         $sortedGroups = $allSortedEntries->filter(fn($item) => !$item->is_sub_unit_flag && !$isSoloEntry($item))->values();
@@ -362,9 +298,7 @@
         foreach ($allArtistOccurrences as $occ) {
             $displayName = trim((string) ($occ->stage_name ?? $occ->name ?? 'Artis'));
             $dedupKey = $normalizeName($displayName);
-            if ($dedupKey === '') {
-                $dedupKey = 'artist_' . ($occ->id ?? spl_object_id($occ));
-            }
+            if ($dedupKey === '') $dedupKey = 'artist_' . ($occ->id ?? spl_object_id($occ));
 
             $occHasPhoto = (bool) $occ->has_valid_direct_photo;
 
@@ -422,10 +356,7 @@
 
         $activeUser = auth()->user();
         if ($activeUser && method_exists($activeUser, 'refresh')) {
-            try {
-                $activeUser->refresh();
-            } catch (\Throwable $e) {
-            }
+            try { $activeUser->refresh(); } catch (\Throwable $e) {}
         }
 
         $userBiasText = trim((string) (
@@ -510,14 +441,10 @@
                 $prefix = 'user_' . $activeUser->id . '_';
                 $matchedFiles = [];
                 foreach (scandir(public_path('uploads')) as $f) {
-                    if ($f === '.' || $f === '..') {
-                        continue;
-                    }
+                    if ($f === '.' || $f === '..') continue;
                     if (str_starts_with(strtolower($f), strtolower($prefix))) {
                         $full = public_path('uploads/' . $f);
-                        if (is_file($full)) {
-                            $matchedFiles[filemtime($full) ?: 0] = $f;
-                        }
+                        if (is_file($full)) $matchedFiles[filemtime($full) ?: 0] = $f;
                     }
                 }
                 if (!empty($matchedFiles)) {
@@ -534,7 +461,7 @@
              class="pointer-events-none fixed inset-y-0 right-0 w-full sm:w-[45vw] md:w-[38vw] lg:w-[33vw] z-0 overflow-hidden select-none">
             <img src="{{ $biasPhotoUrl }}"
                  alt="{{ $matchedBiasLabel }}"
-                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($matchedBiasLabel) }}';"
+                 onerror="this.onerror=null;this.src='{{ $defaultMemberPhoto }}';"
                  class="w-full h-full object-cover object-top opacity-100 contrast-105 saturate-105 transition-all duration-500"
                  style="-webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 14%, rgba(0, 0, 0, 0.92) 28%, rgba(0, 0, 0, 1) 42%); mask-image: linear-gradient(to right, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.55) 14%, rgba(0, 0, 0, 0.92) 28%, rgba(0, 0, 0, 1) 42%);">
             <div class="absolute bottom-4 left-6 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur-xs border border-pink-200 text-xs font-bold text-rose-600 shadow-sm">
@@ -596,9 +523,7 @@
 
                         <a href="{{ route('kpop.create') }}"
                            class="group flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-pink-50 transition">
-                            <span class="w-8 h-8 rounded-full bg-rose-500 text-white flex items-center justify-center font-bold text-base leading-none shadow-2xs group-hover:scale-105 transition">
-                                +
-                            </span>
+                            <span class="w-8 h-8 rounded-full bg-rose-500 text-white flex items-center justify-center font-bold text-base leading-none shadow-2xs group-hover:scale-105 transition">+</span>
                             <div class="flex flex-col">
                                 <span class="text-xs font-extrabold text-slate-800 group-hover:text-rose-600 transition">Add New Grup</span>
                                 <span class="text-[10px] text-slate-400">Tambah grup utama, member &amp; album</span>
@@ -607,9 +532,7 @@
 
                         <a href="{{ route('kpop.create', ['type' => 'sub-unit']) }}"
                            class="group flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-pink-50 transition mt-0.5">
-                            <span class="w-8 h-8 rounded-full bg-pink-100 text-rose-600 border border-pink-200 flex items-center justify-center font-bold text-base leading-none group-hover:bg-rose-500 group-hover:text-white group-hover:border-rose-500 group-hover:scale-105 transition">
-                                +
-                            </span>
+                            <span class="w-8 h-8 rounded-full bg-pink-100 text-rose-600 border border-pink-200 flex items-center justify-center font-bold text-base leading-none group-hover:bg-rose-500 group-hover:text-white group-hover:border-rose-500 group-hover:scale-105 transition">+</span>
                             <div class="flex flex-col">
                                 <span class="text-xs font-extrabold text-slate-800 group-hover:text-rose-600 transition">Add Sub Unit</span>
                                 <span class="text-[10px] text-slate-400">Tambah sub unit baru lengkap</span>
@@ -618,9 +541,7 @@
 
                         <a href="{{ route('kpop.create', ['type' => 'solo']) }}"
                            class="group flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-pink-50 transition mt-0.5">
-                            <span class="w-8 h-8 rounded-full bg-pink-100 text-rose-600 border border-pink-200 flex items-center justify-center font-bold text-base leading-none group-hover:bg-rose-500 group-hover:text-white group-hover:border-rose-500 group-hover:scale-105 transition">
-                                +
-                            </span>
+                            <span class="w-8 h-8 rounded-full bg-pink-100 text-rose-600 border border-pink-200 flex items-center justify-center font-bold text-base leading-none group-hover:bg-rose-500 group-hover:text-white group-hover:border-rose-500 group-hover:scale-105 transition">+</span>
                             <div class="flex flex-col">
                                 <span class="text-xs font-extrabold text-slate-800 group-hover:text-rose-600 transition">Add Solo</span>
                                 <span class="text-[10px] text-slate-400">Tambah artis solo baru lengkap</span>
@@ -703,7 +624,7 @@
                     <div class="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                         <div class="flex items-center gap-4">
                             <img src="{{ $getEntityPhoto($group) }}" alt="{{ $group->name }}"
-                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($group->name) }}';"
+                                 onerror="this.onerror=null;this.src='{{ $defaultGroupPhoto }}';"
                                  class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
                             <div>
                                 <div class="flex flex-wrap items-center gap-2">
@@ -734,7 +655,6 @@
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Member / Artis</h4>
                             <div class="grid grid-cols-2 gap-3">
@@ -747,7 +667,7 @@
                                        data-artist-name="{{ $artistStage }}"
                                        class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-pink-100 hover:border-rose-300 shadow-sm transition">
                                         <img src="{{ $artistImg }}" alt="{{ $artistStage }}"
-                                             onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($artistStage) }}';"
+                                             onerror="this.onerror=null;this.src='{{ $defaultMemberPhoto }}';"
                                              class="artist-avatar-img w-10 h-10 rounded-full object-cover">
                                         <div class="min-w-0">
                                             <div class="flex items-center gap-1.5 flex-wrap">
@@ -778,9 +698,7 @@
                                 @endforelse
                             </div>
                         </div>
-
                     </div>
-
                 </div>
             @empty
                 <div class="bg-white rounded-2xl shadow border border-pink-100 p-8 text-center text-slate-400 text-sm">
@@ -806,20 +724,14 @@
                     <div class="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                         <div class="flex items-center gap-4">
                             <img src="{{ $getEntityPhoto($subUnit) }}" alt="{{ $subUnit->name }}"
-                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($subUnit->name) }}';"
+                                 onerror="this.onerror=null;this.src='{{ $defaultGroupPhoto }}';"
                                  class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
                             <div>
                                 <div class="flex flex-wrap items-center gap-2">
                                     <h3 class="text-xl font-black text-slate-800">{{ $subUnit->name }}</h3>
-                                    <span class="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[11px] font-bold">
-                                        Sub Unit
-                                    </span>
-                                    <span class="px-2.5 py-0.5 rounded-full bg-pink-100 text-rose-600 text-[11px] font-bold">
-                                        {{ $subUnit->generation_label }}
-                                    </span>
-                                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {{ $subUnit->status_badge_class }}">
-                                        {{ $subUnit->status_label }}
-                                    </span>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[11px] font-bold">Sub Unit</span>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-pink-100 text-rose-600 text-[11px] font-bold">{{ $subUnit->generation_label }}</span>
+                                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {{ $subUnit->status_badge_class }}">{{ $subUnit->status_label }}</span>
                                 </div>
                                 <p class="text-xs text-slate-500 mt-0.5">
                                     Debut: {{ $subUnit->debut_date }} &bull; <span class="font-semibold text-rose-600">{{ $subUnit->generation_label }}</span> &bull; Status: <span class="font-semibold text-slate-700">{{ $subUnit->status_label }}</span> | Agensi: {{ $subUnit->agency_name }}
@@ -840,7 +752,6 @@
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Daftar Member / Artis</h4>
                             <div class="grid grid-cols-2 gap-3">
@@ -853,7 +764,7 @@
                                        data-artist-name="{{ $artistStage }}"
                                        class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-pink-100 hover:border-rose-300 shadow-sm transition">
                                         <img src="{{ $artistImg }}" alt="{{ $artistStage }}"
-                                             onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($artistStage) }}';"
+                                             onerror="this.onerror=null;this.src='{{ $defaultMemberPhoto }}';"
                                              class="artist-avatar-img w-10 h-10 rounded-full object-cover">
                                         <div class="min-w-0">
                                             <div class="flex items-center gap-1.5 flex-wrap">
@@ -884,9 +795,7 @@
                                 @endforelse
                             </div>
                         </div>
-
                     </div>
-
                 </div>
             @empty
                 <div class="bg-white rounded-2xl shadow border border-pink-100 p-8 text-center text-slate-400 text-sm">
@@ -912,20 +821,14 @@
                     <div class="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                         <div class="flex items-center gap-4">
                             <img src="{{ $getEntityPhoto($solo) }}" alt="{{ $solo->name }}"
-                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($solo->name) }}';"
+                                 onerror="this.onerror=null;this.src='{{ $defaultGroupPhoto }}';"
                                  class="w-16 h-16 rounded-2xl object-cover shadow border border-pink-200">
                             <div>
                                 <div class="flex flex-wrap items-center gap-2">
                                     <h3 class="text-xl font-black text-slate-800">{{ $solo->name }}</h3>
-                                    <span class="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[11px] font-bold">
-                                        Solo
-                                    </span>
-                                    <span class="px-2.5 py-0.5 rounded-full bg-pink-100 text-rose-600 text-[11px] font-bold">
-                                        {{ $solo->generation_label }}
-                                    </span>
-                                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {{ $solo->status_badge_class }}">
-                                        {{ $solo->status_label }}
-                                    </span>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[11px] font-bold">Solo</span>
+                                    <span class="px-2.5 py-0.5 rounded-full bg-pink-100 text-rose-600 text-[11px] font-bold">{{ $solo->generation_label }}</span>
+                                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {{ $solo->status_badge_class }}">{{ $solo->status_label }}</span>
                                 </div>
                                 <p class="text-xs text-slate-500 mt-0.5">
                                     Debut: {{ $solo->debut_date }} &bull; <span class="font-semibold text-rose-600">{{ $solo->generation_label }}</span> &bull; Status: <span class="font-semibold text-slate-700">{{ $solo->status_label }}</span> | Agensi: {{ $solo->agency_name }}
@@ -946,7 +849,6 @@
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-
                         <div class="bg-pink-50/40 p-4 rounded-xl border border-pink-100 space-y-3">
                             <h4 class="text-xs font-bold text-rose-600 uppercase tracking-wider">Profil Artis Solo</h4>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -959,7 +861,7 @@
                                        data-artist-name="{{ $artistStage }}"
                                        class="flex items-center gap-3 bg-white p-2.5 rounded-xl border border-pink-100 hover:border-rose-300 shadow-sm transition">
                                         <img src="{{ $artistImg }}" alt="{{ $artistStage }}"
-                                             onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($artistStage) }}';"
+                                             onerror="this.onerror=null;this.src='{{ $defaultMemberPhoto }}';"
                                              class="artist-avatar-img w-10 h-10 rounded-full object-cover">
                                         <div>
                                             <p class="text-xs font-bold text-slate-800">{{ $artistStage }}</p>
@@ -985,9 +887,7 @@
                                 @endforelse
                             </div>
                         </div>
-
                     </div>
-
                 </div>
             @empty
                 <div class="bg-white rounded-2xl shadow border border-pink-100 p-8 text-center text-slate-400 text-sm">
@@ -1031,7 +931,7 @@
                                 data-photo="{{ $artistPhoto }}"
                                 class="artist-card w-full text-left bg-white hover:bg-pink-50/40 rounded-2xl shadow border border-pink-100 hover:border-rose-300 p-5 flex items-start gap-4 transition cursor-pointer">
                             <img src="{{ $artistPhoto }}" alt="{{ $stageName }}"
-                                 onerror="this.onerror=null;this.src='{{ $makeFallbackAvatar($stageName) }}';"
+                                 onerror="this.onerror=null;this.src='{{ $defaultMemberPhoto }}';"
                                  class="artist-avatar-img w-24 h-24 rounded-2xl object-cover border-2 border-pink-100 shadow-sm shrink-0">
 
                             <div class="flex-1 min-w-0 space-y-1.5">
@@ -1039,9 +939,7 @@
                                     <div class="flex items-center gap-1.5 min-w-0">
                                         <h3 class="text-base font-black text-slate-900 truncate">{{ $stageName }}</h3>
                                         @if($isSoloItem)
-                                            <span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold shrink-0">
-                                                Solo
-                                            </span>
+                                            <span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold shrink-0">Solo</span>
                                         @endif
                                     </div>
                                     <span class="px-2.5 py-0.5 rounded-full bg-pink-100 text-rose-600 text-[10px] font-bold truncate max-w-[220px]">
@@ -1071,7 +969,6 @@
                 </div>
             @endif
         </div>
-
     </div>
 
     <div id="artistQuickModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
@@ -1083,7 +980,7 @@
 
             <div class="flex flex-col sm:flex-row items-center sm:items-start gap-6">
                 <img id="quickModalPhoto" src="" alt=""
-                     onerror="this.onerror=null;this.src='https://ui-avatars.com/api/?name=' + encodeURIComponent(this.alt || 'Artis') + '&background=fce7f3&color=e11d48&size=200';"
+                     onerror="this.onerror=null;this.src='{{ $defaultMemberPhoto }}';"
                      class="w-40 h-48 sm:w-44 sm:h-52 rounded-2xl object-cover shadow-sm shrink-0">
 
                 <div class="flex-1 space-y-3 text-center sm:text-left pt-1">

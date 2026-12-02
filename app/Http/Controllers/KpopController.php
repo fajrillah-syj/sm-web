@@ -189,7 +189,6 @@ class KpopController extends Controller
 
         $group = Group::with(['artists', 'albums'])->findOrFail($id);
 
-        // 1. Foto Grup: pakai foto lama jika tidak upload file baru
         $groupPhoto = $group->photo;
         if ($request->hasFile('photo_file')) {
             $file = $request->file('photo_file');
@@ -209,34 +208,49 @@ class KpopController extends Controller
             'photo' => $groupPhoto,
         ]);
 
-        // 2. Member / Artis: update yang lama tanpa menghilangkan foto & partisipasi, tambah yang baru, hapus yang dibuang
+        $rawArtists = $request->has('artists')
+            ? $request->input('artists', [])
+            : $request->input('members', []);
+
         $existingArtists = $group->artists->keyBy('id');
         $keptArtistIds = [];
+        $defaultArtistPhoto = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80';
 
-        if ($request->has('artists')) {
-            foreach ($request->artists as $index => $artistData) {
-                if (empty($artistData['stage_name'])) {
+        if (is_array($rawArtists)) {
+            foreach ($rawArtists as $index => $artistData) {
+                if (!is_array($artistData)) {
+                    continue;
+                }
+
+                $stageName = trim((string) ($artistData['stage_name'] ?? ($artistData['name'] ?? '')));
+                if ($stageName === '') {
                     continue;
                 }
 
                 $oldArtist = !empty($artistData['id']) ? $existingArtists->get((int) $artistData['id']) : null;
-                $artistPhoto = $oldArtist
-                    ? $oldArtist->photo
-                    : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80';
+                $existingPhoto = ($oldArtist && is_string($oldArtist->photo) && trim($oldArtist->photo) !== '')
+                    ? trim($oldArtist->photo)
+                    : $defaultArtistPhoto;
+                $artistPhoto = $existingPhoto;
 
-                if ($request->hasFile("artists.{$index}.photo_file")) {
-                    $file = $request->file("artists.{$index}.photo_file");
+                $file = $request->file("artists.{$index}.photo_file")
+                    ?? $request->file("artists.{$index}.photo")
+                    ?? $request->file("members.{$index}.photo_file")
+                    ?? $request->file("members.{$index}.photo");
+
+                if ($file) {
                     $filename = time() . '_' . uniqid() . '_' . $file->getClientOriginalName();
                     $file->move(public_path('uploads'), $filename);
                     $artistPhoto = asset('uploads/' . $filename);
-                } elseif (!empty($artistData['photo'])) {
-                    $artistPhoto = $artistData['photo'];
+                } elseif (!empty($artistData['photo']) && is_string($artistData['photo']) && trim($artistData['photo']) !== '') {
+                    $artistPhoto = trim($artistData['photo']);
                 }
 
+                $position = trim((string) ($artistData['position'] ?? ($artistData['role'] ?? '')));
                 $payload = [
-                    'stage_name' => $artistData['stage_name'],
-                    'birth_name' => $artistData['birth_name'] ?? ($oldArtist->birth_name ?? $artistData['stage_name']),
-                    'position' => $artistData['position'] ?? 'Member',
+                    'stage_name' => $stageName,
+                    'birth_name' => $artistData['birth_name'] ?? ($oldArtist->birth_name ?? $stageName),
+                    'position' => $position !== '' ? $position : ($oldArtist->position ?? 'Member'),
                     'is_solo' => array_key_exists('is_solo', $artistData)
                         ? filter_var($artistData['is_solo'], FILTER_VALIDATE_BOOLEAN)
                         : ($oldArtist ? (bool) $oldArtist->is_solo : false),
@@ -254,23 +268,31 @@ class KpopController extends Controller
             }
         }
 
-        $group->artists()->whereNotIn('id', $keptArtistIds)->delete();
+        if ($request->has('artists') || $request->has('members')) {
+            $group->artists()->whereNotIn('id', $keptArtistIds)->delete();
+        }
 
-        // 3. Album: update yang lama, tambah yang baru, hapus yang dibuang
+        $rawAlbums = $request->input('albums', []);
         $existingAlbums = $group->albums->keyBy('id');
         $keptAlbumIds = [];
 
-        if ($request->has('albums')) {
-            foreach ($request->albums as $albumData) {
-                if (empty($albumData['title'])) {
+        if (is_array($rawAlbums)) {
+            foreach ($rawAlbums as $albumData) {
+                if (!is_array($albumData)) {
+                    continue;
+                }
+
+                $title = trim((string) ($albumData['title'] ?? ($albumData['name'] ?? '')));
+                if ($title === '') {
                     continue;
                 }
 
                 $oldAlbum = !empty($albumData['id']) ? $existingAlbums->get((int) $albumData['id']) : null;
+                $type = trim((string) ($albumData['type'] ?? ''));
 
                 $payload = [
-                    'title' => $albumData['title'],
-                    'type' => $albumData['type'] ?? 'Studio Album',
+                    'title' => $title,
+                    'type' => $type !== '' ? $type : ($oldAlbum->type ?? 'Studio Album'),
                     'release_date' => $oldAlbum ? $oldAlbum->release_date : now()->toDateString(),
                 ];
 
@@ -284,7 +306,9 @@ class KpopController extends Controller
             }
         }
 
-        $group->albums()->whereNotIn('id', $keptAlbumIds)->delete();
+        if ($request->has('albums')) {
+            $group->albums()->whereNotIn('id', $keptAlbumIds)->delete();
+        }
 
         return redirect()->route('kpop.index');
     }
